@@ -4,13 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Joblog Teknisi</title>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- Library XLSX dimuat dinamis hanya saat tombol Export diklik -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getFirestore, collection, addDoc, onSnapshot,
-  query, orderBy, doc, setDoc, getDoc, getDocs,
-  deleteDoc, writeBatch, updateDoc
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, addDoc, onSnapshot, query, where, orderBy, limit,
+  doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // ════════════════════════════════════════════════
@@ -27,8 +27,14 @@ const firebaseConfig = {
 // ════════════════════════════════════════════════
 
 const app = initializeApp(firebaseConfig);
-const db  = getFirestore(app);
-window._fb = { db, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc };
+const db  = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+});
+
+window._fb = {
+  db, collection, addDoc, onSnapshot, query, where, orderBy, limit,
+  doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc
+};
 window._fbReady = true;
 window.dispatchEvent(new Event('fb-ready'));
 </script>
@@ -2130,10 +2136,37 @@ function auditPatch(){
 let _teknisiLoaded = false;
 let _pendingLoginShow = false; // flag: show login modal setelah teknisi loaded
 
-window.addEventListener('fb-ready', async () => {
-  const { db, collection, onSnapshot, query, orderBy, doc, getDoc } = window._fb;
+let _joblogsUnsub = null;
+let _masterLoaded = false;
+let _xlsxLoadingPromise = null;
 
-  if(document.querySelector('script[type="module"]').textContent.includes('GANTI_DENGAN')){
+function ensureXlsxLoaded() {
+  if (window.XLSX) return Promise.resolve();
+  if (_xlsxLoadingPromise) return _xlsxLoadingPromise;
+  toast('Menyiapkan modul Excel...');
+  _xlsxLoadingPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    s.onload = () => resolve();
+    s.onerror = () => {
+      _xlsxLoadingPromise = null;
+      reject(new Error('Gagal memuat library Excel.'));
+    };
+    document.head.appendChild(s);
+  });
+  return _xlsxLoadingPromise;
+}
+
+function getStartOfLastMonthStr() {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return d.toISOString().split('T')[0];
+}
+
+window.addEventListener('fb-ready', async () => {
+  const { db, collection, getDocs, doc, getDoc } = window._fb;
+
+  if (document.querySelector('script[type="module"]').textContent.includes('GANTI_DENGAN')) {
     document.getElementById('loading-screen').style.display = 'none';
     document.getElementById('config-banner').style.display  = 'block';
     setSyncDot('err');
@@ -2143,214 +2176,194 @@ window.addEventListener('fb-ready', async () => {
   fbConfigOk = true;
   setSyncDot('syncing');
 
-  // Load admin password
   try {
-    const s = await getDoc(doc(db,'settings','admin'));
-    if(s.exists() && s.data().password) adminPw = s.data().password;
-  } catch(e){}
+    const [adminSnap, tekSnap] = await Promise.all([
+      getDoc(doc(db, 'settings', 'admin')),
+      getDocs(collection(db, 'teknisis'))
+    ]);
 
-  // Load konfigurasi Peringkat Teknisi (bobot skor, target durasi, toleransi keterlambatan input)
-  try {
-    const rc = await getDoc(doc(db,'settings','ranking'));
-    if(rc.exists()){
-      const d = rc.data();
-      if(typeof d.bobot1jam     === 'number') rankingConfig.bobot1jam     = d.bobot1jam;
-      if(typeof d.bobotSr       === 'number') rankingConfig.bobotSr       = d.bobotSr;
-      if(typeof d.bobotDisiplin === 'number') rankingConfig.bobotDisiplin = d.bobotDisiplin;
-      if(typeof d.targetMenit   === 'number') rankingConfig.targetMenit   = d.targetMenit;
-      if(typeof d.toleransiHari === 'number') rankingConfig.toleransiHari = d.toleransiHari;
+    if (adminSnap.exists() && adminSnap.data().password) {
+      adminPw = adminSnap.data().password;
     }
-  } catch(e){}
 
-  // Seed kategori Panduan Troubleshoot default (sekali saja, kalau koleksi masih kosong)
-  try {
-    const { getDocs, addDoc } = window._fb;
-    const tsSnap = await getDocs(collection(db,'troubleshootCats'));
-    if(tsSnap.empty){
-      const defaults = [
-        {icon:'⚙️', nama:'CNC & Mesin Produksi', order:1},
-        {icon:'🔌', nama:'Motor & Panel Listrik', order:2},
-        {icon:'💨', nama:'Kompresor & Pneumatik', order:3},
-        {icon:'🚰', nama:'Pompa & Perpipaan', order:4},
-        {icon:'❄️', nama:'HVAC / AC', order:5},
-        {icon:'🔧', nama:'Genset & Mekanikal', order:6}
-      ];
-      for(const d of defaults) await addDoc(collection(db,'troubleshootCats'), d);
-    }
-  } catch(e){ console.error('Gagal seed kategori troubleshoot:', e); }
+    teknisisDB = tekSnap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => a.nama.localeCompare(b.nama));
 
-  // Listen: kategori Panduan Troubleshoot (real-time)
-  onSnapshot(collection(db,'troubleshootCats'), snap => {
-    tsCatDB = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-                       .sort((a,b) => (a.order||0)-(b.order||0) || (a.nama||'').localeCompare(b.nama||''));
-    renderTsGrid();
-    renderPanduanManageList();
-  }, err => { console.error('Gagal memuat kategori troubleshoot:', err); });
-
-  // Listen: teknisi list (real-time)
-  onSnapshot(collection(db,'teknisis'), snap => {
-    teknisisDB = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-                          .sort((a,b) => a.nama.localeCompare(b.nama));
     buildLoginDropdown();
     buildFilterDropdown();
     renderUserList();
 
-    if(!_teknisiLoaded){
-      _teknisiLoaded = true;
-      document.getElementById('loading-screen').style.display = 'none';
-      setSyncDot('ok');
-      // Tampilkan login modal setelah data teknisi siap
-      if(!currentUser){
-        showLoginTeknisi();
-      }
-    } else {
-      // Update realtime: rebuild dropdown dan jika modal login sedang terbuka, rebuild juga
-      if(document.getElementById('modal-login-teknisi').classList.contains('show')){
-        buildLoginDropdown();
-      }
-      setSyncDot('ok');
+    _teknisiLoaded = true;
+    document.getElementById('loading-screen').style.display = 'none';
+    setSyncDot('ok');
+
+    if (!currentUser) {
+      showLoginTeknisi();
     }
-  }, err => {
+  } catch (err) {
     setSyncDot('err');
     document.getElementById('loading-screen').style.display = 'none';
-    console.error('Gagal memuat teknisi:', err);
-    // Coba tampilkan pesan khusus jika permission denied
-    if(err.code === 'permission-denied'){
-      document.getElementById('rules-banner').style.display='block';
-      toast('Akses ditolak Firebase. Lihat petunjuk di atas.','warn');
+    if (err.code === 'permission-denied') {
+      document.getElementById('rules-banner').style.display = 'block';
+      toast('Akses ditolak Firebase. Lihat petunjuk di atas.', 'warn');
     } else {
-      toast('Gagal memuat data teknisi. Cek koneksi.','warn');
+      toast('Gagal memuat data awal. Cek koneksi.', 'warn');
     }
-  });
+  }
+});
 
-  // Listen: jenis pekerjaan (real-time)
-  let _jenisSeedDone = false;
-  onSnapshot(query(collection(db,'jenis'), orderBy('nama','asc')), async snap => {
-    jenisDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+async function initAuthenticatedData() {
+  const { db, collection, getDocs, addDoc, deleteDoc, doc, getDoc, query, where, orderBy, onSnapshot } = window._fb;
+  setSyncDot('syncing');
 
-    // ── DEDUPLICATION: hapus entri duplikat (case-insensitive), pertahankan yang pertama ──
-    const seen = {};
-    const duplicateIds = [];
-    for(const j of jenisDB){
-      const key = j.nama.trim().toLowerCase();
-      if(seen[key]){
-        duplicateIds.push(j.id); // tandai sebagai duplikat untuk dihapus
-      } else {
-        seen[key] = true;
+  if (!_masterLoaded) {
+    try {
+      const [rcSnap, tsSnap, jenisSnap, lokSnap, ksSnap] = await Promise.all([
+        getDoc(doc(db, 'settings', 'ranking')),
+        getDocs(collection(db, 'troubleshootCats')),
+        getDocs(query(collection(db, 'jenis'), orderBy('nama', 'asc'))),
+        getDocs(query(collection(db, 'lokasiKerja'), orderBy('nama', 'asc'))),
+        getDocs(query(collection(db, 'kataSifat'), orderBy('kata', 'asc')))
+      ]);
+
+      if (rcSnap.exists()) {
+        const d = rcSnap.data();
+        if (typeof d.bobot1jam     === 'number') rankingConfig.bobot1jam     = d.bobot1jam;
+        if (typeof d.bobotSr       === 'number') rankingConfig.bobotSr       = d.bobotSr;
+        if (typeof d.bobotDisiplin === 'number') rankingConfig.bobotDisiplin = d.bobotDisiplin;
+        if (typeof d.targetMenit   === 'number') rankingConfig.targetMenit   = d.targetMenit;
+        if (typeof d.toleransiHari === 'number') rankingConfig.toleransiHari = d.toleransiHari;
       }
+
+      // Kategori Troubleshoot
+      tsCatDB = tsSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.order || 0) - (b.order || 0) || (a.nama || '').localeCompare(b.nama || ''));
+      if (tsCatDB.length === 0) {
+        const defaults = [
+          {icon:'⚙️', nama:'CNC & Mesin Produksi', order:1},
+          {icon:'🔌', nama:'Motor & Panel Listrik', order:2},
+          {icon:'💨', nama:'Kompresor & Pneumatik', order:3},
+          {icon:'🚰', nama:'Pompa & Perpipaan', order:4},
+          {icon:'❄️', nama:'HVAC / AC', order:5},
+          {icon:'🔧', nama:'Genset & Mekanikal', order:6}
+        ];
+        for (const d of defaults) {
+          const ref = await addDoc(collection(db, 'troubleshootCats'), d);
+          tsCatDB.push({ id: ref.id, ...d });
+        }
+      }
+      renderTsGrid();
+      renderPanduanManageList();
+
+      // Jenis Pekerjaan + Dedup
+      jenisDB = jenisSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const seenJ = {};
+      jenisDB = jenisDB.filter(j => {
+        const k = (j.nama || '').trim().toLowerCase();
+        if (seenJ[k]) { deleteDoc(doc(db, 'jenis', j.id)).catch(() => {}); return false; }
+        seenJ[k] = true; return true;
+      });
+      if (jenisDB.length === 0) {
+        const defaults = [
+          {nama:'Perbaikan',       bg:'#EEF2FF', color:'#3730A3'},
+          {nama:'Penggantian Part',bg:'#FFF7ED', color:'#9A3412'},
+          {nama:'Project',         bg:'#F3E8FF', color:'#6B21A8'}
+        ];
+        for (const d of defaults) {
+          const ref = await addDoc(collection(db, 'jenis'), d);
+          jenisDB.push({ id: ref.id, ...d });
+        }
+      }
+      buildJenisDropdowns();
+      renderJenisList();
+
+      // Lokasi Kerja + Dedup
+      lokasiDB = lokSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const seenL = {};
+      lokasiDB = lokasiDB.filter(l => {
+        const k = (l.nama || '').trim().toLowerCase();
+        if (seenL[k]) { deleteDoc(doc(db, 'lokasiKerja', l.id)).catch(() => {}); return false; }
+        seenL[k] = true; return true;
+      });
+      if (lokasiDB.length === 0) {
+        const defaults = [{nama:'Produksi'},{nama:'Gudang'},{nama:'Office'},{nama:'Utility'}];
+        for (const d of defaults) {
+          const ref = await addDoc(collection(db, 'lokasiKerja'), d);
+          lokasiDB.push({ id: ref.id, ...d });
+        }
+      }
+      buildLokasiDropdowns();
+      renderLokasiList();
+
+      // Kata Sifat Kerusakan
+      kataSifatDB = ksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (kataSifatDB.length === 0) {
+        const defaults = [
+          'mati','rusak','bocor','kurang','lemah','panas','dingin','rendah','tinggi',
+          'aus','kendor','longgar','macet','tersumbat','korslet','konslet','error','eror',
+          'ngadat','jebol','pecah','retak','patah','putus','kotor','buntu','karat','berkarat',
+          'oleng','goyang','drop','lambat','berisik','bising','getar','bergetar','trip','nyangkut'
+        ];
+        for (const k of defaults) {
+          const ref = await addDoc(collection(db, 'kataSifat'), {kata: k});
+          kataSifatDB.push({ id: ref.id, kata: k });
+        }
+      }
+      renderKataSifatList();
+      if (document.getElementById('kk-bulan')) renderKataKerusakan();
+
+      _masterLoaded = true;
+    } catch (e) {
+      console.error('Gagal memuat data master:', e);
     }
-    if(duplicateIds.length){
-      // Hapus duplikat dari Firestore tanpa menghapus joblog yang menggunakannya
-      try{
-        const {db:fdb, doc:fdoc, deleteDoc:fdel} = window._fb;
-        for(const did of duplicateIds) await fdel(fdoc(fdb,'jenis',did));
-      }catch(e){ console.warn('Gagal hapus duplikat jenis:',e); }
-      // onSnapshot akan terpanggil lagi setelah penghapusan, skip proses di bawah
-      return;
-    }
+  }
 
-    buildJenisDropdowns();
-    renderJenisList();
-    // Seed default jenis pertama kali jika kosong
-    if(!_jenisSeedDone && jenisDB.length === 0){
-      _jenisSeedDone = true;
-      const defaults = [
-        {nama:'Perbaikan',       bg:'#EEF2FF', color:'#3730A3'},
-        {nama:'Penggantian Part',bg:'#FFF7ED', color:'#9A3412'},
-        {nama:'Project',         bg:'#F3E8FF', color:'#6B21A8'},
-      ];
-      try{
-        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
-        for(const d of defaults) await fadd(fcol(fdb,'jenis'), d);
-      }catch(e){}
-    } else {
-      _jenisSeedDone = true;
-    }
-  }, err => {
-    console.error('Gagal memuat jenis:', err);
-  });
+  if (_joblogsUnsub) { _joblogsUnsub(); _joblogsUnsub = null; }
 
-  // Listen: lokasi pekerjaan (real-time)
-  let _lokasiSeedDone = false;
-  onSnapshot(query(collection(db,'lokasiKerja'), orderBy('nama','asc')), async snap => {
-    lokasiDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const minDate = getStartOfLastMonthStr();
+  const qJoblogs = query(
+    collection(db, 'joblogs'),
+    where('date', '>=', minDate),
+    orderBy('date', 'desc')
+  );
 
-    // Dedup case-insensitive, sama seperti jenis
-    const seenLok = {};
-    const dupLokIds = [];
-    for(const l of lokasiDB){
-      const key = (l.nama||'').trim().toLowerCase();
-      if(seenLok[key]) dupLokIds.push(l.id); else seenLok[key] = true;
-    }
-    if(dupLokIds.length){
-      try{
-        const {db:fdb, doc:fdoc, deleteDoc:fdel} = window._fb;
-        for(const did of dupLokIds) await fdel(fdoc(fdb,'lokasiKerja',did));
-      }catch(e){ console.warn('Gagal hapus duplikat lokasi:',e); }
-      return;
-    }
-
-    buildLokasiDropdowns();
-    renderLokasiList();
-
-    if(!_lokasiSeedDone && lokasiDB.length === 0){
-      _lokasiSeedDone = true;
-      const defaults = [{nama:'Produksi'},{nama:'Gudang'},{nama:'Office'},{nama:'Utility'}];
-      try{
-        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
-        for(const d of defaults) await fadd(fcol(fdb,'lokasiKerja'), d);
-      }catch(e){}
-    } else {
-      _lokasiSeedDone = true;
-    }
-  }, err => {
-    console.error('Gagal memuat lokasi:', err);
-  });
-
-  // Listen: kata sifat kerusakan (real-time) — untuk deteksi frasa "Kata Kerusakan"
-  let _kataSifatSeedDone = false;
-  onSnapshot(query(collection(db,'kataSifat'), orderBy('kata','asc')), async snap => {
-    kataSifatDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    renderKataSifatList();
-    if(document.getElementById('kk-bulan')) renderKataKerusakan();
-
-    // Seed daftar kata sifat default pertama kali jika kosong
-    if(!_kataSifatSeedDone && kataSifatDB.length === 0){
-      _kataSifatSeedDone = true;
-      const defaults = [
-        'mati','rusak','bocor','kurang','lemah','panas','dingin','rendah','tinggi',
-        'aus','kendor','longgar','macet','tersumbat','korslet','konslet','error','eror',
-        'ngadat','jebol','pecah','retak','patah','putus','kotor','buntu','karat','berkarat',
-        'oleng','goyang','drop','lambat','berisik','bising','getar','bergetar','trip','nyangkut'
-      ];
-      try{
-        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
-        for(const k of defaults) await fadd(fcol(fdb,'kataSifat'), {kata:k});
-      }catch(e){}
-    } else {
-      _kataSifatSeedDone = true;
-    }
-  }, err => {
-    console.error('Gagal memuat kata sifat kerusakan:', err);
-  });
-
-  // Listen: joblogs (real-time)
-  const q = query(collection(db,'joblogs'), orderBy('submittedAt','desc'));
-  onSnapshot(q, snap => {
-    joblogDB = snap.docs.map(d => ({ _id: d.id, ...d.data() }));
+  _joblogsUnsub = onSnapshot(qJoblogs, snap => {
+    joblogDB = snap.docs
+      .map(d => ({ _id: d.id, ...d.data() }))
+      .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
     setSyncDot('ok');
-    document.getElementById('loading-screen').style.display = 'none';
     renderActiveView();
   }, err => {
     setSyncDot('err');
-    document.getElementById('loading-screen').style.display = 'none';
-    if(err.code === 'permission-denied'){
-      toast('Akses ditolak Firebase. Cek Security Rules Firestore.','warn');
-    } else {
-      toast('Gagal terhubung ke database.','warn');
-    }
+    console.error('Gagal memuat joblogs:', err);
   });
-});
+}
+
+async function loadOlderJoblogs(fromDate) {
+  if (!fromDate || fromDate >= getStartOfLastMonthStr()) return;
+  const { db, collection, query, where, orderBy, getDocs } = window._fb;
+  setSyncDot('syncing');
+  try {
+    const qOlder = query(
+      collection(db, 'joblogs'),
+      where('date', '>=', fromDate),
+      where('date', '<', getStartOfLastMonthStr()),
+      orderBy('date', 'desc')
+    );
+    const snap = await getDocs(qOlder);
+    const existingIds = new Set(joblogDB.map(x => x._id));
+    snap.docs.forEach(d => {
+      if (!existingIds.has(d.id)) joblogDB.push({ _id: d.id, ...d.data() });
+    });
+    joblogDB.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+    setSyncDot('ok');
+    renderActiveView();
+  } catch (e) {
+    setSyncDot('err');
+  }
+}
 
 setTimeout(()=>{
   if(document.getElementById('loading-screen').style.display !== 'none'){
@@ -2439,6 +2452,7 @@ function doLoginEditView(){
     return;
   }
   _editViewUser = { id: user.id, nama: user.nama };
+  initAuthenticatedData();
   document.getElementById('modal-login-editview').classList.remove('show');
   toast(`Login berhasil sebagai ${user.nama}. Edit Anda sekarang tercatat atas nama sendiri.`);
   switchTab('editview', _pendingEditViewEl, _pendingEditViewType);
@@ -2626,6 +2640,7 @@ function doLoginTeknisi(){
     return;
   }
   currentUser = { id: user.id, nama: user.nama };
+  initAuthenticatedData();
   document.getElementById('modal-login-teknisi').classList.remove('show');
   document.getElementById('f-nama').value = user.nama;
   document.getElementById('user-chip-name').textContent = user.nama;
@@ -2672,6 +2687,7 @@ function tryAdmin(el, type){
 function doLoginAdmin(){
   if(document.getElementById('pw-admin-input').value === adminPw){
     adminIn = true;
+    initAuthenticatedData();
     document.getElementById('modal-login-admin').classList.remove('show');
     document.getElementById('btn-admin-logout').style.display = 'block';
     switchTab('admin',_pendingAdminEl,_pendingAdminType);
@@ -3373,6 +3389,10 @@ function renderAdmin(){
 // Dipanggil dari setiap input filter ff-*: reset ke halaman 1 lalu render,
 // supaya ganti filter tidak nyangkut di halaman pagination yang lama.
 function applyAdminFilter(){
+  const fd = document.getElementById('ff-date').value;
+  if (fd && fd < getStartOfLastMonthStr()) {
+    loadOlderJoblogs(fd);
+  }
   _adminCurrentPage = 1;
   updateFilterToggleState();
   renderAdmin();
@@ -4116,7 +4136,8 @@ function resetPostPMFilter(){
   renderPostPM();
 }
 
-function exportPostPM(){
+async function exportPostPM(){
+  await ensureXlsxLoaded();
   const rows = getPostPMRows();
   if(!rows.length){ toast('Tidak ada data Post-PM untuk diekspor.','warn'); return; }
   const bulan = document.getElementById('postpm-bulan').value || todayStr().slice(0,7);
@@ -4329,7 +4350,8 @@ function openMesinRusakDetail(mesinName){
   document.getElementById('modal-mr-detail').classList.add('show');
 }
 
-function exportMesinRusak(){
+async function exportMesinRusak(){
+  await ensureXlsxLoaded();
   const rows=getMesinRusakRows();
   if(!rows.length){toast('Tidak ada data untuk diekspor.','warn');return;}
   const bulan=document.getElementById('mr-bulan').value||todayStr().slice(0,7);
@@ -5359,7 +5381,8 @@ function resetRekapPartFilter(){
 }
 
 // Export Excel — ikut filter Bulan/Teknisi/Sumber/pencarian yang sedang aktif
-function exportRekapPart(){
+async function exportRekapPart(){
+  await ensureXlsxLoaded();
   const fbulan  = document.getElementById('rp-bulan').value;
   const fnama   = document.getElementById('rp-nama').value;
   const fsumber = document.getElementById('rp-sumber').value;
@@ -5941,7 +5964,8 @@ function renderPMInterval(){
   ${pagHtml}`;
 }
 
-function exportPM(){
+async function exportPM(){
+  await ensureXlsxLoaded();
   const rows = getPMRows();
   if(!rows.length){ toast('Tidak ada data PM untuk diekspor.','warn'); return; }
   const fnama = document.getElementById('pm-nama').value;
@@ -6487,7 +6511,8 @@ function buildPerfCard(nama, data){
 }
 
 // ── EXPORT ─────────────────────────────────────────────────────
-function exportExcel(periode){
+async function exportExcel(periode){
+  await ensureXlsxLoaded();
   const today=new Date(); let rows=[...joblogDB],label='';
   if(periode==='hari'){const t=todayStr();rows=rows.filter(r=>r.date===t);label=t;}
   else if(periode==='minggu'){const d=new Date(today);d.setDate(d.getDate()-6);rows=rows.filter(r=>r.date>=d.toISOString().split('T')[0]);label=`minggu-${todayStr()}`;}
@@ -6496,8 +6521,10 @@ function exportExcel(periode){
   _doExport(rows, label);
 }
 
-function exportExcelRange(){
+async function exportExcelRange(){
+  await ensureXlsxLoaded();
   const from = document.getElementById('exp-from').value;
+  if (from < getStartOfLastMonthStr()) await loadOlderJoblogs(from);
   const to   = document.getElementById('exp-to').value;
   if(!from || !to){ toast('Pilih tanggal mulai dan tanggal akhir terlebih dahulu','warn'); return; }
   if(from > to){ toast('Tanggal mulai tidak boleh lebih besar dari tanggal akhir','warn'); return; }
