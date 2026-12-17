@@ -1255,6 +1255,11 @@ service cloud.firestore {
       <span>🔐 Edit & View Joblog</span>
       <span style="font-size:11px;background:#DCFCE7;color:#166534;border-radius:999px;padding:3px 10px;white-space:nowrap" id="ev-tab-who"></span>
     </div>
+    <div class="filter-label-wrap" style="margin-bottom:8px">
+      <label>Periode data</label>
+      <select id="ev-periode" onfocus="isiPeriodeEv()" onchange="pilihPeriodeEv(this.value)"><option value="">Bulan berjalan</option></select>
+      <div id="ev-periode-info" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+    </div>
     <!-- Search bar -->
     <div class="filter-group g2" style="margin-bottom:8px">
       <div class="search-bar" style="margin-bottom:0">
@@ -3862,8 +3867,52 @@ function clearFilter(){
 const EV_PAGE_SIZE = 50;
 let _evCurrentPage = 1;
 
+// ── PERIODE ARSIP DI TAB EDIT & VIEW ──
+let evDB = [], _evMonth = '', _evUnsub = null;
+
+// Isi daftar 24 bulan ke belakang (sekali saja)
+function isiPeriodeEv(){
+  const sel = document.getElementById('ev-periode');
+  if(sel.options.length > 1) return;
+  const now = new Date();
+  for(let i=1; i<=24; i++){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    sel.add(new Option(d.toLocaleDateString('id-ID',{month:'long',year:'numeric'}), ymdLocal(d).slice(0,7)));
+  }
+}
+
+function pilihPeriodeEv(ym){
+  if(_evUnsub){ _evUnsub(); _evUnsub = null; }
+  _evMonth = ym;
+  evDB = [];
+  _evCurrentPage = 1;
+  document.getElementById('ev-date').value = '';
+  const info = document.getElementById('ev-periode-info');
+  info.textContent = ym ? 'Memuat data arsip...' : '';
+  if(!ym){ setJoblogSource(false); renderEditView(); return; }
+
+  const { db, collection, query, where, onSnapshot } = window._fb;
+  const end = ymdLocal(new Date(+ym.slice(0,4), +ym.slice(5,7), 0));
+  // Real-time, supaya hasil edit / hapus langsung terlihat
+  _evUnsub = onSnapshot(
+    query(collection(db,'joblogs'), where('date','>=',ym+'-01'), where('date','<=',end)),
+    snap => {
+      evDB = snap.docs.map(d => ({ _id:d.id, ...d.data() }))
+                      .sort((a,b) => (b.submittedAt||'').localeCompare(a.submittedAt||''));
+      info.textContent = `Mode arsip: ${evDB.length} data.`;
+      if(document.getElementById('tab-editview').style.display !== 'none') renderEditView();
+    },
+    err => { console.error('Gagal memuat arsip:', err); info.textContent = 'Gagal memuat data arsip. Cek koneksi.'; }
+  );
+  renderEditView();
+}
+
 function renderEditView(){
   if(!_editViewUser) return;
+  if(_evMonth && document.getElementById('tab-editview').style.display !== 'none'){
+    joblogDB = evDB;
+    _arcSource = true;
+  }
   const fn  = document.getElementById('ev-nama').value;
   const fj  = document.getElementById('ev-jenis').value;
   const flk = document.getElementById('ev-lokasi')?.value || '';
