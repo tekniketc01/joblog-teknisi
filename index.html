@@ -4,13 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Joblog Teknisi</title>
-<!-- Library XLSX dimuat dinamis hanya saat tombol Export diklik -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, addDoc, onSnapshot, query, where, orderBy, limit,
-  doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc
+  getFirestore, collection, addDoc, onSnapshot,
+  query, orderBy, where, doc, setDoc, getDoc, getDocs,
+  deleteDoc, writeBatch, updateDoc
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // ════════════════════════════════════════════════
@@ -27,14 +27,8 @@ const firebaseConfig = {
 // ════════════════════════════════════════════════
 
 const app = initializeApp(firebaseConfig);
-const db  = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-});
-
-window._fb = {
-  db, collection, addDoc, onSnapshot, query, where, orderBy, limit,
-  doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc
-};
+const db  = getFirestore(app);
+window._fb = { db, collection, addDoc, onSnapshot, query, orderBy, where, doc, setDoc, getDoc, getDocs, deleteDoc, writeBatch, updateDoc };
 window._fbReady = true;
 window.dispatchEvent(new Event('fb-ready'));
 </script>
@@ -1364,12 +1358,49 @@ service cloud.firestore {
         </div>
       </div>
     </div>
+    <!-- Kelompok: Archive -->
+    <div class="group-nav-item">
+      <button class="group-nav-btn has-dropdown" id="gnav-archive" onclick="toggleGroupNav('archive')">
+        <span class="group-nav-icon">🗄️</span>
+        Archive
+        <span class="group-nav-chevron">▼</span>
+      </button>
+      <div class="group-dropdown" id="gdrop-archive">
+        <div class="group-dropdown-item" id="gitem-archive" onclick="switchGroupItem('archive')">
+          <span class="group-dropdown-item-dot"></span>Arsip Data
+        </div>
+        <div class="group-dropdown-item" id="gitem-arc-pm" onclick="switchGroupItem('arc-pm')">
+          <span class="group-dropdown-item-dot"></span>🔧 PM
+        </div>
+        <div class="group-dropdown-item" id="gitem-arc-postpm" onclick="switchGroupItem('arc-postpm')">
+          <span class="group-dropdown-item-dot"></span>⚡ Post PM
+        </div>
+        <div class="group-dropdown-item" id="gitem-arc-mesin" onclick="switchGroupItem('arc-mesin')">
+          <span class="group-dropdown-item-dot"></span>🏭 Performa Mesin
+        </div>
+        <div class="group-dropdown-item" id="gitem-arc-part" onclick="switchGroupItem('arc-part')">
+          <span class="group-dropdown-item-dot"></span>📦 Rekap Part
+        </div>
+        <div class="group-dropdown-item" id="gitem-arc-performa" onclick="switchGroupItem('arc-performa')">
+          <span class="group-dropdown-item-dot"></span>📊 Performa
+        </div>
+      </div>
+    </div>
     <!-- Kelompok 2: Performa -->
     <div class="group-nav-item">
-      <button class="group-nav-btn" id="gnav-performa" onclick="switchGroupItem('performa')">
+      <button class="group-nav-btn has-dropdown" id="gnav-performa" onclick="toggleGroupNav('performa')">
         <span class="group-nav-icon">📊</span>
         Performa
+        <span class="group-nav-chevron">▼</span>
       </button>
+      <div class="group-dropdown" id="gdrop-performa">
+        <div class="group-dropdown-item" id="gitem-performa" onclick="switchGroupItem('performa')">
+          <span class="group-dropdown-item-dot"></span>Performa
+        </div>
+        <div class="group-dropdown-item" id="gitem-catat" onclick="switchGroupItem('catat')">
+          <span class="group-dropdown-item-dot"></span>📝 Pencatatan Joblog
+        </div>
+      </div>
     </div>
     <!-- Kelompok 3: Admin -->
     <div class="group-nav-item">
@@ -1398,6 +1429,22 @@ service cloud.firestore {
           <span class="group-dropdown-item-dot"></span>Settings
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="card" id="arc-view-bar" style="display:none">
+    <div class="card-title"><span>🗄️ Mode Archive</span></div>
+    <select id="arc-view-month" onchange="pickArcViewMonth(this.value)" aria-label="Bulan arsip"></select>
+    <div id="arc-view-info" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+  </div>
+
+  <!-- SUB: PENCATATAN JOBLOG -->
+  <div id="sub-catat" style="display:none">
+    <div class="card">
+      <div class="card-title"><span>📝 Pencatatan Joblog</span></div>
+      <input type="date" id="catat-date" onchange="renderPencatatan()" aria-label="Tanggal pencatatan">
+      <div id="catat-summary" style="font-size:13px;margin:10px 0"></div>
+      <div id="catat-list"></div>
     </div>
   </div>
 
@@ -1942,6 +1989,134 @@ service cloud.firestore {
     </div>
   </div>
 
+  <!-- SUB: ARCHIVE -->
+  <div id="sub-archive" style="display:none">
+    <div class="card">
+      <div class="card-title">
+        <span>🗄️ Archive Joblog per Bulan</span>
+        <span id="arc-status-badge" style="font-family:var(--mono);font-size:11px;color:var(--muted);font-weight:400"></span>
+      </div>
+      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.6">
+        Loading awal aplikasi hanya memuat <strong>bulan berjalan</strong> agar cepat & hemat kuota Firebase. Pilih bulan di bawah untuk memuat data arsip dari Firestore.
+      </div>
+      <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+        <div class="filter-label-wrap" style="flex:1;min-width:180px">
+          <label>Pilih Bulan & Tahun</label>
+          <select id="arc-month" onchange="loadArchiveMonth()">
+            <option value="">-- Pilih Bulan --</option>
+          </select>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadArchiveMonth()" id="arc-load-btn">Muat Data</button>
+        <button class="btn btn-export btn-sm" onclick="exportArchiveExcel()" id="arc-export-btn" disabled>↓ Download Excel</button>
+        <button class="btn btn-danger-solid btn-sm" onclick="openDeleteArchiveModal()" id="arc-delete-btn" disabled>🗑 Hapus Archive</button>
+      </div>
+
+      <!-- Summary Archive -->
+      <div id="arc-summary" style="display:none;font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:10px;padding:8px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px"></div>
+
+      <!-- Filter & Pencarian Lengkap Archive -->
+      <div id="arc-filters-wrap" style="display:none">
+        <div class="filter-group g2" style="margin-bottom:8px">
+          <div class="search-bar" style="margin-bottom:0">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" id="arc-sr" placeholder="Cari No. SR..." oninput="applyArchiveFilter()" autocomplete="off" style="width:100%">
+          </div>
+          <div class="search-bar" style="margin-bottom:0">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" id="arc-mesin" placeholder="Cari nama mesin..." oninput="applyArchiveFilter()" autocomplete="off" style="width:100%">
+          </div>
+        </div>
+        <div class="search-bar" style="margin-bottom:8px">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input type="text" id="arc-search-job" placeholder="Cari deskripsi pekerjaan..." oninput="applyArchiveFilter()" autocomplete="off" style="width:100%">
+        </div>
+        <div class="filter-bar" style="margin-bottom:12px">
+          <div class="filter-group g2">
+            <div class="filter-label-wrap">
+              <label>Teknisi</label>
+              <select id="arc-nama" onchange="applyArchiveFilter()"><option value="">Semua Teknisi</option></select>
+            </div>
+            <div class="filter-label-wrap">
+              <label>Jenis</label>
+              <select id="arc-jenis" onchange="applyArchiveFilter()"><option value="">Semua Jenis</option></select>
+            </div>
+          </div>
+          <div class="filter-group g2">
+            <div class="filter-label-wrap">
+              <label>Lokasi</label>
+              <select id="arc-lokasi" onchange="applyArchiveFilter()"><option value="">Semua Lokasi</option></select>
+            </div>
+            <div class="filter-label-wrap">
+              <label>Status</label>
+              <select id="arc-status" onchange="applyArchiveFilter()">
+                <option value="">Semua Status</option>
+                <option value="_selesai_group">✅ Selesai (semua)</option>
+                <option value="_progress_group">⏳ On Progress (semua)</option>
+                <option value="selesai">✅ Selesai</option>
+                <option value="berkelanjutan">🔄 Berkelanjutan</option>
+                <option value="lanjut">⏳ Butuh Dilanjutkan</option>
+                <option value="part">📦 Tunggu Part</option>
+                <option value="bengkel">🔧 Bengkel Luar</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-group g2">
+            <div class="filter-label-wrap">
+              <label>Status Periksa</label>
+              <select id="arc-checked" onchange="applyArchiveFilter()">
+                <option value="">Semua</option>
+                <option value="checked">✅ Sudah Diperiksa</option>
+                <option value="unchecked">⬜ Belum Diperiksa</option>
+              </select>
+            </div>
+            <div class="filter-label-wrap" style="justify-content:flex-end">
+              <label style="opacity:0">–</label>
+              <button class="btn btn-ghost btn-sm" onclick="clearArchiveFilter()" style="width:100%">✕ Reset Filter</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile: Cards -->
+      <div class="jl-cards" id="arc-cards"></div>
+      <!-- Desktop: Table -->
+      <div class="table-wrap" id="arc-table-wrap">
+        <table>
+          <thead><tr>
+            <th>Teknisi</th><th>Tgl Kerja</th><th>No. SR</th><th>Mesin</th><th>Lokasi</th><th>Jenis</th>
+            <th>Pekerjaan</th><th>Mulai</th><th>Selesai</th><th>Durasi</th><th>Status</th><th>Periksa</th><th>Input (Tgl & Jam)</th>
+          </tr></thead>
+          <tbody id="arc-tbody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="arc-empty">Pilih bulan & tahun di atas untuk melihat data arsip.</div>
+      <div class="pagination-bar" id="arc-pagination" style="display:none">
+        <span class="pagination-info" id="arc-pagination-info"></span>
+        <div class="pagination-btns">
+          <button class="btn btn-ghost btn-sm" id="arc-page-prev" onclick="arcChangePage(-1)">‹ Sebelumnya</button>
+          <button class="btn btn-ghost btn-sm" id="arc-page-next" onclick="arcChangePage(1)">Berikutnya ›</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HAPUS ARCHIVE DENGAN VERIFIKASI PASSWORD -->
+  <div class="overlay" id="modal-delete-archive">
+    <div class="modal">
+      <div class="modal-title" style="color:var(--danger)">🗑 Hapus Archive Bulan Ini</div>
+      <p id="del-arc-msg" style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:1rem"></p>
+      <div class="field" style="margin-bottom:8px">
+        <label>Password Admin untuk Konfirmasi</label>
+        <input type="password" id="del-arc-pw" placeholder="••••••••" onkeydown="if(event.key==='Enter')confirmDeleteArchive()">
+        <div class="pw-error" id="del-arc-err">Password salah.</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-danger-solid" style="flex:1" id="del-arc-confirm-btn" onclick="confirmDeleteArchive()">Ya, Hapus Archive</button>
+        <button class="btn btn-ghost" onclick="closeModal('modal-delete-archive')">Batal</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SUB: SETTINGS -->
   <div id="sub-settings" style="display:none">
     <div class="card">
@@ -2094,6 +2269,10 @@ service cloud.firestore {
 <script>
 // ── STATE ──────────────────────────────────────────────────────
 let joblogDB   = [];
+let liveDB     = [];      // data bulan berjalan (real-time)
+let _arcView   = false;   // sedang membuka submenu Archive
+let _arcSource = false;   // joblogDB sedang berisi data arsip
+function curMonth(){ return (_arcView && _arcCurrentMonth) || todayStr().slice(0,7); }
 let teknisisDB = [];   // [{id, nama, password}] dari Firestore
 let jenisDB    = [];   // [{id, nama, bg, color}] dari Firestore — jenis pekerjaan
 let lokasiDB   = [];   // [{id, nama}] dari Firestore — lokasi pekerjaan
@@ -2121,7 +2300,8 @@ let _editSrId         = null;
 let _selectedBg       = '#EEF2FF';
 let _selectedColor= '#3730A3';
 
-function todayStr(){ return new Date().toISOString().split('T')[0]; }
+function ymdLocal(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function todayStr(){ return ymdLocal(new Date()); }
 function nowTs()   { return new Date().toISOString(); }
 
 // ── AUDIT EDIT (siapa & kapan) ───────────────────────────────────
@@ -2136,37 +2316,10 @@ function auditPatch(){
 let _teknisiLoaded = false;
 let _pendingLoginShow = false; // flag: show login modal setelah teknisi loaded
 
-let _joblogsUnsub = null;
-let _masterLoaded = false;
-let _xlsxLoadingPromise = null;
-
-function ensureXlsxLoaded() {
-  if (window.XLSX) return Promise.resolve();
-  if (_xlsxLoadingPromise) return _xlsxLoadingPromise;
-  toast('Menyiapkan modul Excel...');
-  _xlsxLoadingPromise = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-    s.onload = () => resolve();
-    s.onerror = () => {
-      _xlsxLoadingPromise = null;
-      reject(new Error('Gagal memuat library Excel.'));
-    };
-    document.head.appendChild(s);
-  });
-  return _xlsxLoadingPromise;
-}
-
-function getStartOfLastMonthStr() {
-  const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  return d.toISOString().split('T')[0];
-}
-
 window.addEventListener('fb-ready', async () => {
-  const { db, collection, getDocs, doc, getDoc } = window._fb;
+  const { db, collection, onSnapshot, query, where, orderBy, doc, getDoc } = window._fb;
 
-  if (document.querySelector('script[type="module"]').textContent.includes('GANTI_DENGAN')) {
+  if(document.querySelector('script[type="module"]').textContent.includes('GANTI_DENGAN')){
     document.getElementById('loading-screen').style.display = 'none';
     document.getElementById('config-banner').style.display  = 'block';
     setSyncDot('err');
@@ -2176,194 +2329,224 @@ window.addEventListener('fb-ready', async () => {
   fbConfigOk = true;
   setSyncDot('syncing');
 
+  // Load admin password
   try {
-    const [adminSnap, tekSnap] = await Promise.all([
-      getDoc(doc(db, 'settings', 'admin')),
-      getDocs(collection(db, 'teknisis'))
-    ]);
+    const s = await getDoc(doc(db,'settings','admin'));
+    if(s.exists() && s.data().password) adminPw = s.data().password;
+  } catch(e){}
 
-    if (adminSnap.exists() && adminSnap.data().password) {
-      adminPw = adminSnap.data().password;
+  // Load konfigurasi Peringkat Teknisi (bobot skor, target durasi, toleransi keterlambatan input)
+  try {
+    const rc = await getDoc(doc(db,'settings','ranking'));
+    if(rc.exists()){
+      const d = rc.data();
+      if(typeof d.bobot1jam     === 'number') rankingConfig.bobot1jam     = d.bobot1jam;
+      if(typeof d.bobotSr       === 'number') rankingConfig.bobotSr       = d.bobotSr;
+      if(typeof d.bobotDisiplin === 'number') rankingConfig.bobotDisiplin = d.bobotDisiplin;
+      if(typeof d.targetMenit   === 'number') rankingConfig.targetMenit   = d.targetMenit;
+      if(typeof d.toleransiHari === 'number') rankingConfig.toleransiHari = d.toleransiHari;
     }
+  } catch(e){}
 
-    teknisisDB = tekSnap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => a.nama.localeCompare(b.nama));
+  // Seed kategori Panduan Troubleshoot default (sekali saja, kalau koleksi masih kosong)
+  try {
+    const { getDocs, addDoc } = window._fb;
+    const tsSnap = await getDocs(collection(db,'troubleshootCats'));
+    if(tsSnap.empty){
+      const defaults = [
+        {icon:'⚙️', nama:'CNC & Mesin Produksi', order:1},
+        {icon:'🔌', nama:'Motor & Panel Listrik', order:2},
+        {icon:'💨', nama:'Kompresor & Pneumatik', order:3},
+        {icon:'🚰', nama:'Pompa & Perpipaan', order:4},
+        {icon:'❄️', nama:'HVAC / AC', order:5},
+        {icon:'🔧', nama:'Genset & Mekanikal', order:6}
+      ];
+      for(const d of defaults) await addDoc(collection(db,'troubleshootCats'), d);
+    }
+  } catch(e){ console.error('Gagal seed kategori troubleshoot:', e); }
 
+  // Listen: kategori Panduan Troubleshoot (real-time)
+  onSnapshot(collection(db,'troubleshootCats'), snap => {
+    tsCatDB = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                       .sort((a,b) => (a.order||0)-(b.order||0) || (a.nama||'').localeCompare(b.nama||''));
+    renderTsGrid();
+    renderPanduanManageList();
+  }, err => { console.error('Gagal memuat kategori troubleshoot:', err); });
+
+  // Listen: teknisi list (real-time)
+  onSnapshot(collection(db,'teknisis'), snap => {
+    teknisisDB = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                          .sort((a,b) => a.nama.localeCompare(b.nama));
     buildLoginDropdown();
     buildFilterDropdown();
     renderUserList();
 
-    _teknisiLoaded = true;
-    document.getElementById('loading-screen').style.display = 'none';
-    setSyncDot('ok');
-
-    if (!currentUser) {
-      showLoginTeknisi();
+    if(!_teknisiLoaded){
+      _teknisiLoaded = true;
+      document.getElementById('loading-screen').style.display = 'none';
+      setSyncDot('ok');
+      // Tampilkan login modal setelah data teknisi siap
+      if(!currentUser){
+        showLoginTeknisi();
+      }
+    } else {
+      // Update realtime: rebuild dropdown dan jika modal login sedang terbuka, rebuild juga
+      if(document.getElementById('modal-login-teknisi').classList.contains('show')){
+        buildLoginDropdown();
+      }
+      setSyncDot('ok');
     }
-  } catch (err) {
+  }, err => {
     setSyncDot('err');
     document.getElementById('loading-screen').style.display = 'none';
-    if (err.code === 'permission-denied') {
-      document.getElementById('rules-banner').style.display = 'block';
-      toast('Akses ditolak Firebase. Lihat petunjuk di atas.', 'warn');
+    console.error('Gagal memuat teknisi:', err);
+    // Coba tampilkan pesan khusus jika permission denied
+    if(err.code === 'permission-denied'){
+      document.getElementById('rules-banner').style.display='block';
+      toast('Akses ditolak Firebase. Lihat petunjuk di atas.','warn');
     } else {
-      toast('Gagal memuat data awal. Cek koneksi.', 'warn');
+      toast('Gagal memuat data teknisi. Cek koneksi.','warn');
     }
-  }
-});
+  });
 
-async function initAuthenticatedData() {
-  const { db, collection, getDocs, addDoc, deleteDoc, doc, getDoc, query, where, orderBy, onSnapshot } = window._fb;
-  setSyncDot('syncing');
+  // Listen: jenis pekerjaan (real-time)
+  let _jenisSeedDone = false;
+  onSnapshot(query(collection(db,'jenis'), orderBy('nama','asc')), async snap => {
+    jenisDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-  if (!_masterLoaded) {
-    try {
-      const [rcSnap, tsSnap, jenisSnap, lokSnap, ksSnap] = await Promise.all([
-        getDoc(doc(db, 'settings', 'ranking')),
-        getDocs(collection(db, 'troubleshootCats')),
-        getDocs(query(collection(db, 'jenis'), orderBy('nama', 'asc'))),
-        getDocs(query(collection(db, 'lokasiKerja'), orderBy('nama', 'asc'))),
-        getDocs(query(collection(db, 'kataSifat'), orderBy('kata', 'asc')))
-      ]);
-
-      if (rcSnap.exists()) {
-        const d = rcSnap.data();
-        if (typeof d.bobot1jam     === 'number') rankingConfig.bobot1jam     = d.bobot1jam;
-        if (typeof d.bobotSr       === 'number') rankingConfig.bobotSr       = d.bobotSr;
-        if (typeof d.bobotDisiplin === 'number') rankingConfig.bobotDisiplin = d.bobotDisiplin;
-        if (typeof d.targetMenit   === 'number') rankingConfig.targetMenit   = d.targetMenit;
-        if (typeof d.toleransiHari === 'number') rankingConfig.toleransiHari = d.toleransiHari;
+    // ── DEDUPLICATION: hapus entri duplikat (case-insensitive), pertahankan yang pertama ──
+    const seen = {};
+    const duplicateIds = [];
+    for(const j of jenisDB){
+      const key = j.nama.trim().toLowerCase();
+      if(seen[key]){
+        duplicateIds.push(j.id); // tandai sebagai duplikat untuk dihapus
+      } else {
+        seen[key] = true;
       }
-
-      // Kategori Troubleshoot
-      tsCatDB = tsSnap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => (a.order || 0) - (b.order || 0) || (a.nama || '').localeCompare(b.nama || ''));
-      if (tsCatDB.length === 0) {
-        const defaults = [
-          {icon:'⚙️', nama:'CNC & Mesin Produksi', order:1},
-          {icon:'🔌', nama:'Motor & Panel Listrik', order:2},
-          {icon:'💨', nama:'Kompresor & Pneumatik', order:3},
-          {icon:'🚰', nama:'Pompa & Perpipaan', order:4},
-          {icon:'❄️', nama:'HVAC / AC', order:5},
-          {icon:'🔧', nama:'Genset & Mekanikal', order:6}
-        ];
-        for (const d of defaults) {
-          const ref = await addDoc(collection(db, 'troubleshootCats'), d);
-          tsCatDB.push({ id: ref.id, ...d });
-        }
-      }
-      renderTsGrid();
-      renderPanduanManageList();
-
-      // Jenis Pekerjaan + Dedup
-      jenisDB = jenisSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const seenJ = {};
-      jenisDB = jenisDB.filter(j => {
-        const k = (j.nama || '').trim().toLowerCase();
-        if (seenJ[k]) { deleteDoc(doc(db, 'jenis', j.id)).catch(() => {}); return false; }
-        seenJ[k] = true; return true;
-      });
-      if (jenisDB.length === 0) {
-        const defaults = [
-          {nama:'Perbaikan',       bg:'#EEF2FF', color:'#3730A3'},
-          {nama:'Penggantian Part',bg:'#FFF7ED', color:'#9A3412'},
-          {nama:'Project',         bg:'#F3E8FF', color:'#6B21A8'}
-        ];
-        for (const d of defaults) {
-          const ref = await addDoc(collection(db, 'jenis'), d);
-          jenisDB.push({ id: ref.id, ...d });
-        }
-      }
-      buildJenisDropdowns();
-      renderJenisList();
-
-      // Lokasi Kerja + Dedup
-      lokasiDB = lokSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const seenL = {};
-      lokasiDB = lokasiDB.filter(l => {
-        const k = (l.nama || '').trim().toLowerCase();
-        if (seenL[k]) { deleteDoc(doc(db, 'lokasiKerja', l.id)).catch(() => {}); return false; }
-        seenL[k] = true; return true;
-      });
-      if (lokasiDB.length === 0) {
-        const defaults = [{nama:'Produksi'},{nama:'Gudang'},{nama:'Office'},{nama:'Utility'}];
-        for (const d of defaults) {
-          const ref = await addDoc(collection(db, 'lokasiKerja'), d);
-          lokasiDB.push({ id: ref.id, ...d });
-        }
-      }
-      buildLokasiDropdowns();
-      renderLokasiList();
-
-      // Kata Sifat Kerusakan
-      kataSifatDB = ksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      if (kataSifatDB.length === 0) {
-        const defaults = [
-          'mati','rusak','bocor','kurang','lemah','panas','dingin','rendah','tinggi',
-          'aus','kendor','longgar','macet','tersumbat','korslet','konslet','error','eror',
-          'ngadat','jebol','pecah','retak','patah','putus','kotor','buntu','karat','berkarat',
-          'oleng','goyang','drop','lambat','berisik','bising','getar','bergetar','trip','nyangkut'
-        ];
-        for (const k of defaults) {
-          const ref = await addDoc(collection(db, 'kataSifat'), {kata: k});
-          kataSifatDB.push({ id: ref.id, kata: k });
-        }
-      }
-      renderKataSifatList();
-      if (document.getElementById('kk-bulan')) renderKataKerusakan();
-
-      _masterLoaded = true;
-    } catch (e) {
-      console.error('Gagal memuat data master:', e);
     }
-  }
+    if(duplicateIds.length){
+      // Hapus duplikat dari Firestore tanpa menghapus joblog yang menggunakannya
+      try{
+        const {db:fdb, doc:fdoc, deleteDoc:fdel} = window._fb;
+        for(const did of duplicateIds) await fdel(fdoc(fdb,'jenis',did));
+      }catch(e){ console.warn('Gagal hapus duplikat jenis:',e); }
+      // onSnapshot akan terpanggil lagi setelah penghapusan, skip proses di bawah
+      return;
+    }
 
-  if (_joblogsUnsub) { _joblogsUnsub(); _joblogsUnsub = null; }
+    buildJenisDropdowns();
+    renderJenisList();
+    // Seed default jenis pertama kali jika kosong
+    if(!_jenisSeedDone && jenisDB.length === 0){
+      _jenisSeedDone = true;
+      const defaults = [
+        {nama:'Perbaikan',       bg:'#EEF2FF', color:'#3730A3'},
+        {nama:'Penggantian Part',bg:'#FFF7ED', color:'#9A3412'},
+        {nama:'Project',         bg:'#F3E8FF', color:'#6B21A8'},
+      ];
+      try{
+        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
+        for(const d of defaults) await fadd(fcol(fdb,'jenis'), d);
+      }catch(e){}
+    } else {
+      _jenisSeedDone = true;
+    }
+  }, err => {
+    console.error('Gagal memuat jenis:', err);
+  });
 
-  const minDate = getStartOfLastMonthStr();
-  const qJoblogs = query(
-    collection(db, 'joblogs'),
-    where('date', '>=', minDate),
-    orderBy('date', 'desc')
+  // Listen: lokasi pekerjaan (real-time)
+  let _lokasiSeedDone = false;
+  onSnapshot(query(collection(db,'lokasiKerja'), orderBy('nama','asc')), async snap => {
+    lokasiDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+    // Dedup case-insensitive, sama seperti jenis
+    const seenLok = {};
+    const dupLokIds = [];
+    for(const l of lokasiDB){
+      const key = (l.nama||'').trim().toLowerCase();
+      if(seenLok[key]) dupLokIds.push(l.id); else seenLok[key] = true;
+    }
+    if(dupLokIds.length){
+      try{
+        const {db:fdb, doc:fdoc, deleteDoc:fdel} = window._fb;
+        for(const did of dupLokIds) await fdel(fdoc(fdb,'lokasiKerja',did));
+      }catch(e){ console.warn('Gagal hapus duplikat lokasi:',e); }
+      return;
+    }
+
+    buildLokasiDropdowns();
+    renderLokasiList();
+
+    if(!_lokasiSeedDone && lokasiDB.length === 0){
+      _lokasiSeedDone = true;
+      const defaults = [{nama:'Produksi'},{nama:'Gudang'},{nama:'Office'},{nama:'Utility'}];
+      try{
+        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
+        for(const d of defaults) await fadd(fcol(fdb,'lokasiKerja'), d);
+      }catch(e){}
+    } else {
+      _lokasiSeedDone = true;
+    }
+  }, err => {
+    console.error('Gagal memuat lokasi:', err);
+  });
+
+  // Listen: kata sifat kerusakan (real-time) — untuk deteksi frasa "Kata Kerusakan"
+  let _kataSifatSeedDone = false;
+  onSnapshot(query(collection(db,'kataSifat'), orderBy('kata','asc')), async snap => {
+    kataSifatDB = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderKataSifatList();
+    if(document.getElementById('kk-bulan')) renderKataKerusakan();
+
+    // Seed daftar kata sifat default pertama kali jika kosong
+    if(!_kataSifatSeedDone && kataSifatDB.length === 0){
+      _kataSifatSeedDone = true;
+      const defaults = [
+        'mati','rusak','bocor','kurang','lemah','panas','dingin','rendah','tinggi',
+        'aus','kendor','longgar','macet','tersumbat','korslet','konslet','error','eror',
+        'ngadat','jebol','pecah','retak','patah','putus','kotor','buntu','karat','berkarat',
+        'oleng','goyang','drop','lambat','berisik','bising','getar','bergetar','trip','nyangkut'
+      ];
+      try{
+        const {db:fdb, collection:fcol, addDoc:fadd} = window._fb;
+        for(const k of defaults) await fadd(fcol(fdb,'kataSifat'), {kata:k});
+      }catch(e){}
+    } else {
+      _kataSifatSeedDone = true;
+    }
+  }, err => {
+    console.error('Gagal memuat kata sifat kerusakan:', err);
+  });
+
+  // Listen: joblogs (real-time) — HANYA bulan berjalan agar loading awal cepat & hemat quota
+  const _curMonthPrefix = todayStr().slice(0, 7); // YYYY-MM
+  const _monthStart = _curMonthPrefix + '-01';
+  const _nextMonthDate = new Date(Number(_curMonthPrefix.slice(0,4)), Number(_curMonthPrefix.slice(5,7)), 1);
+  const _nextMonthStart = ymdLocal(_nextMonthDate);
+  const q = query(
+    collection(db,'joblogs'),
+    where('date', '>=', _monthStart),
+    where('date', '<', _nextMonthStart)
   );
-
-  _joblogsUnsub = onSnapshot(qJoblogs, snap => {
-    joblogDB = snap.docs
-      .map(d => ({ _id: d.id, ...d.data() }))
-      .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+  onSnapshot(q, snap => {
+    liveDB = snap.docs.map(d => ({ _id: d.id, ...d.data() }))
+                      .sort((a,b) => (b.submittedAt||'').localeCompare(a.submittedAt||''));
+    if(!_arcSource) joblogDB = liveDB;
     setSyncDot('ok');
+    document.getElementById('loading-screen').style.display = 'none';
     renderActiveView();
   }, err => {
     setSyncDot('err');
-    console.error('Gagal memuat joblogs:', err);
+    document.getElementById('loading-screen').style.display = 'none';
+    if(err.code === 'permission-denied'){
+      toast('Akses ditolak Firebase. Cek Security Rules Firestore.','warn');
+    } else {
+      toast('Gagal terhubung ke database.','warn');
+    }
   });
-}
-
-async function loadOlderJoblogs(fromDate) {
-  if (!fromDate || fromDate >= getStartOfLastMonthStr()) return;
-  const { db, collection, query, where, orderBy, getDocs } = window._fb;
-  setSyncDot('syncing');
-  try {
-    const qOlder = query(
-      collection(db, 'joblogs'),
-      where('date', '>=', fromDate),
-      where('date', '<', getStartOfLastMonthStr()),
-      orderBy('date', 'desc')
-    );
-    const snap = await getDocs(qOlder);
-    const existingIds = new Set(joblogDB.map(x => x._id));
-    snap.docs.forEach(d => {
-      if (!existingIds.has(d.id)) joblogDB.push({ _id: d.id, ...d.data() });
-    });
-    joblogDB.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
-    setSyncDot('ok');
-    renderActiveView();
-  } catch (e) {
-    setSyncDot('err');
-  }
-}
+});
 
 setTimeout(()=>{
   if(document.getElementById('loading-screen').style.display !== 'none'){
@@ -2452,7 +2635,6 @@ function doLoginEditView(){
     return;
   }
   _editViewUser = { id: user.id, nama: user.nama };
-  initAuthenticatedData();
   document.getElementById('modal-login-editview').classList.remove('show');
   toast(`Login berhasil sebagai ${user.nama}. Edit Anda sekarang tercatat atas nama sendiri.`);
   switchTab('editview', _pendingEditViewEl, _pendingEditViewType);
@@ -2640,7 +2822,6 @@ function doLoginTeknisi(){
     return;
   }
   currentUser = { id: user.id, nama: user.nama };
-  initAuthenticatedData();
   document.getElementById('modal-login-teknisi').classList.remove('show');
   document.getElementById('f-nama').value = user.nama;
   document.getElementById('user-chip-name').textContent = user.nama;
@@ -2687,7 +2868,6 @@ function tryAdmin(el, type){
 function doLoginAdmin(){
   if(document.getElementById('pw-admin-input').value === adminPw){
     adminIn = true;
-    initAuthenticatedData();
     document.getElementById('modal-login-admin').classList.remove('show');
     document.getElementById('btn-admin-logout').style.display = 'block';
     switchTab('admin',_pendingAdminEl,_pendingAdminType);
@@ -2810,6 +2990,7 @@ function renderActiveView(){
   if(tabAdminVisible){
     if(_activeItem==='data')     { renderAdmin(); updateMetrics(); }
     if(_activeItem==='performa') renderPerforma();
+    if(_activeItem==='catat') renderPencatatan();
     if(_activeItem==='pm'){
       // Render sesuai inner tab PM yang aktif
       const innerList = document.getElementById('pm-inner-list');
@@ -2833,13 +3014,14 @@ function switchTab(t,el,type){
     ?document.getElementById('desk-tab-'+t)
     :document.getElementById('mob-tab-'+t);
   if(mirror) mirror.classList.add('active');
+  if(t!=='admin') setJoblogSource(false);
   document.getElementById('tab-input').style.display=t==='input'?'block':'none';
   document.getElementById('tab-panduan').style.display=t==='panduan'?'block':'none';
   document.getElementById('tab-editview').style.display=t==='editview'?'block':'none';
   document.getElementById('tab-admin').style.display=t==='admin'?'block':'none';
   if(t==='admin'){
     // Aktifkan panel terakhir yang aktif, atau default ke 'data'
-    switchGroupItem(_activeItem||'data');
+    switchGroupItem((_arcView?'arc-':'')+(_activeItem||'data'));
     renderUserList();
   } else if(t==='panduan'){
     renderTsGrid();
@@ -2853,11 +3035,11 @@ function switchTab(t,el,type){
 }
 // ── GROUP NAV ──────────────────────────────────────────────────
 // Semua sub-panel yang ada
-const ALL_PANELS = ['data','teknisi','jenis','lokasi','performa','pm','postpm','mesin','part','settings','panduan','katasifat'];
+const ALL_PANELS = ['data','teknisi','jenis','lokasi','performa','pm','postpm','mesin','part','archive','settings','panduan','katasifat','catat'];
 // Mapping: item → kelompok dropdown mana yang punya item itu
 const ITEM_GROUP = {
-  data:'data', pm:'data', postpm:'data', mesin:'data', part:'data',
-  performa:null,  // langsung, tidak dalam dropdown
+  data:'data', pm:'data', postpm:'data', mesin:'data', part:'data', archive:'archive',
+  performa:'performa', catat:'performa',
   teknisi:'admin', jenis:'admin', lokasi:'admin', settings:'admin', panduan:'admin', katasifat:'admin'
 };
 // State aktif
@@ -2865,7 +3047,7 @@ let _activeItem  = 'data';
 let _openDropdown = null; // 'data' | 'admin' | null
 
 function closeAllDropdowns(){
-  ['data','admin'].forEach(g => {
+  ['data','archive','performa','admin'].forEach(g => {
     document.getElementById('gdrop-'+g)?.classList.remove('open');
     document.getElementById('gnav-'+g)?.classList.remove('open');
   });
@@ -2888,8 +3070,69 @@ document.addEventListener('click', e => {
   if(!e.target.closest('.group-nav-item')) closeAllDropdowns();
 });
 
+function setJoblogSource(useArchive){
+  if(useArchive){
+    joblogDB = archiveDB;
+  } else {
+    joblogDB = liveDB;
+  }
+  // Samakan filter bulan di tiap panel dengan sumber datanya
+  if(useArchive || _arcSource){
+    const m = useArchive ? _arcCurrentMonth : todayStr().slice(0,7);
+    ['pf-bulan','postpm-bulan','mr-bulan','kk-bulan'].forEach(id=>document.getElementById(id).value = m);
+    document.getElementById('rp-bulan').value = useArchive ? m : '';
+  }
+  _arcSource = useArchive;
+}
+
+function pickArcViewMonth(ym){
+  document.getElementById('arc-month').value = ym;
+  loadArchiveMonth();
+}
+
+function updateArcViewBar(){
+  document.getElementById('arc-view-bar').style.display = _arcView ? 'block' : 'none';
+  if(!_arcView) return;
+  initArchivePanel();
+  const sel = document.getElementById('arc-view-month');
+  sel.innerHTML = document.getElementById('arc-month').innerHTML;
+  sel.value = _arcCurrentMonth;
+  document.getElementById('arc-view-info').textContent = _arcCurrentMonth
+    ? `${archiveDB.length} data joblog pada bulan yang dipilih.`
+    : 'Pilih bulan untuk menampilkan data arsip.';
+}
+
+// ── PENCATATAN JOBLOG: jumlah isian per teknisi per hari ──────
+function renderPencatatan(){
+  const inp = document.getElementById('catat-date');
+  const today = todayStr();
+  inp.min = today.slice(0,7) + '-01';
+  inp.max = today;
+  if(!inp.value || inp.value < inp.min || inp.value > inp.max) inp.value = today;
+
+  const hitung = {};
+  liveDB.filter(r => r.date === inp.value).forEach(r => hitung[r.nama] = (hitung[r.nama]||0) + 1);
+
+  // Yang belum mengisi tampil paling atas
+  const rows = teknisisDB.map(t => ({ nama: t.nama, n: hitung[t.nama]||0 }))
+    .sort((a,b) => (a.n>0) - (b.n>0) || a.nama.localeCompare(b.nama));
+  const sudah = rows.filter(r => r.n).length;
+
+  document.getElementById('catat-summary').innerHTML =
+    `Sudah mengisi: <strong style="color:var(--ok)">${sudah}</strong> · Belum mengisi: <strong style="color:var(--danger)">${rows.length-sudah}</strong>`;
+  document.getElementById('catat-list').innerHTML = rows.map(r => {
+    const warna = r.n ? 'var(--ok)' : 'var(--danger)';
+    return `<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 4px;border-bottom:1px solid var(--border);color:${warna};font-weight:600">
+      <span>${r.nama}</span><span>${r.n ? r.n+' isian' : 'Belum ada isian'}</span></div>`;
+  }).join('') || '<div class="empty-state">Belum ada data teknisi.</div>';
+}
+
 function switchGroupItem(s){
   closeAllDropdowns();
+  _arcView = s.startsWith('arc-');
+  if(_arcView) s = s.slice(4);
+  setJoblogSource(_arcView);
+  updateArcViewBar();
   _activeItem = s;
 
   // Reset drill-down "Kelola Panduan" (kategori→kerusakan) setiap kali pindah panel
@@ -2906,12 +3149,12 @@ function switchGroupItem(s){
   if(panel) panel.style.display = 'block';
 
   // Update visual active state pada group-nav-btn
-  ['data','performa','admin'].forEach(g => {
+  ['data','archive','performa','admin'].forEach(g => {
     document.getElementById('gnav-'+g)?.classList.remove('active');
   });
 
   // Tentukan kelompok yang aktif
-  const grp = ITEM_GROUP[s];
+  const grp = _arcView ? 'archive' : ITEM_GROUP[s];
   if(grp){
     document.getElementById('gnav-'+grp)?.classList.add('active');
   } else {
@@ -2925,7 +3168,11 @@ function switchGroupItem(s){
     const dot = document.getElementById('gitem-'+id)?.querySelector('.group-dropdown-item-dot');
     if(dot) dot.style.background = 'var(--border)';
   });
-  const activeItem = document.getElementById('gitem-'+s);
+  document.querySelectorAll('[id^="gitem-arc-"]').forEach(el=>{
+    el.classList.remove('active');
+    el.querySelector('.group-dropdown-item-dot').style.background = 'var(--border)';
+  });
+  const activeItem = document.getElementById('gitem-'+(_arcView?'arc-':'')+s);
   if(activeItem){
     activeItem.classList.add('active');
     const dot = activeItem.querySelector('.group-dropdown-item-dot');
@@ -2934,6 +3181,7 @@ function switchGroupItem(s){
 
   // Trigger render sesuai panel
   if(s==='data')     { renderAdmin(); updateMetrics(); }
+  if(s==='catat')    renderPencatatan();
   if(s==='teknisi')  renderUserList();
   if(s==='jenis')    renderJenisList();
   if(s==='performa') renderPerforma();
@@ -2944,6 +3192,7 @@ function switchGroupItem(s){
   if(s==='katasifat') renderKataSifatList();
   if(s==='lokasi') renderLokasiList();
   if(s==='part') renderRekapPart();
+  if(s==='archive') initArchivePanel();
   if(s==='settings') populateRankingConfigForm();
 }
 
@@ -3389,10 +3638,6 @@ function renderAdmin(){
 // Dipanggil dari setiap input filter ff-*: reset ke halaman 1 lalu render,
 // supaya ganti filter tidak nyangkut di halaman pagination yang lama.
 function applyAdminFilter(){
-  const fd = document.getElementById('ff-date').value;
-  if (fd && fd < getStartOfLastMonthStr()) {
-    loadOlderJoblogs(fd);
-  }
   _adminCurrentPage = 1;
   updateFilterToggleState();
   renderAdmin();
@@ -4037,7 +4282,7 @@ function renderPostPM(){
   const pgEl   = document.getElementById('postpm-pagination');
 
   if(!document.getElementById('postpm-bulan').value){
-    document.getElementById('postpm-bulan').value = todayStr().slice(0,7);
+    document.getElementById('postpm-bulan').value = curMonth();
   }
 
   if(!rows.length){
@@ -4132,15 +4377,14 @@ function goPostPMPage(p){
 
 function resetPostPMFilter(){
   _postpmPage = 1;
-  document.getElementById('postpm-bulan').value = todayStr().slice(0,7);
+  document.getElementById('postpm-bulan').value = curMonth();
   renderPostPM();
 }
 
-async function exportPostPM(){
-  await ensureXlsxLoaded();
+function exportPostPM(){
   const rows = getPostPMRows();
   if(!rows.length){ toast('Tidak ada data Post-PM untuk diekspor.','warn'); return; }
-  const bulan = document.getElementById('postpm-bulan').value || todayStr().slice(0,7);
+  const bulan = document.getElementById('postpm-bulan').value || curMonth();
   const data = [
     ['No','Mesin (PM)','Teknisi PM','Mesin (Perbaikan)','Tgl PM','Tgl Perbaikan','Selisih (hari)','Jenis Perbaikan','Deskripsi Perbaikan','Teknisi Perbaikan'],
     ...rows.map((r,i) => [i+1, r.mesinPM, r.teknisiPM, r.mesinRep, r.tglPM, r.tglRep, r.selisih, r.jenis, r.deskripsi, r.teknisi])
@@ -4173,9 +4417,9 @@ function switchMesinInner(tab, el){
 
 function renderPerformaMesin(){
   if(!document.getElementById('mr-bulan').value)
-    document.getElementById('mr-bulan').value = todayStr().slice(0,7);
+    document.getElementById('mr-bulan').value = curMonth();
   if(!document.getElementById('kk-bulan').value)
-    document.getElementById('kk-bulan').value = todayStr().slice(0,7);
+    document.getElementById('kk-bulan').value = curMonth();
   buildMesinDropdown();
   renderMesinRusak();
 }
@@ -4314,7 +4558,7 @@ function goMrPage(p){ _mrPage=p; renderMesinRusak(); }
 
 function resetMesinRusakFilter(){
   _mrPage=1;
-  document.getElementById('mr-bulan').value=todayStr().slice(0,7);
+  document.getElementById('mr-bulan').value=curMonth();
   renderMesinRusak();
 }
 
@@ -4350,11 +4594,10 @@ function openMesinRusakDetail(mesinName){
   document.getElementById('modal-mr-detail').classList.add('show');
 }
 
-async function exportMesinRusak(){
-  await ensureXlsxLoaded();
+function exportMesinRusak(){
   const rows=getMesinRusakRows();
   if(!rows.length){toast('Tidak ada data untuk diekspor.','warn');return;}
-  const bulan=document.getElementById('mr-bulan').value||todayStr().slice(0,7);
+  const bulan=document.getElementById('mr-bulan').value||curMonth();
   const byMesin={};
   rows.forEach(r=>{
     const m=(r.mesin||'').trim();
@@ -4598,7 +4841,7 @@ function openKataKerusakanDetail(phrase){
 
 function resetKataKerusakanFilter(){
   _kkPage=1;
-  document.getElementById('kk-bulan').value=todayStr().slice(0,7);
+  document.getElementById('kk-bulan').value=curMonth();
   document.getElementById('kk-mesin').value='';
   renderKataKerusakan();
 }
@@ -4893,7 +5136,7 @@ async function saveEditJenisJoblog(){
 
 // ── METRICS ────────────────────────────────────────────────────
 function updateMetrics(){
-  const m=todayStr().slice(0,7);
+  const m=curMonth();
   const tek=new Set(joblogDB.filter(r=>r.date.startsWith(m)).map(r=>r.nama)).size;
   const durs=joblogDB.filter(r=>r.dur).map(r=>r.dur);
   const avg=durs.length?Math.round(durs.reduce((a,b)=>a+b,0)/durs.length):null;
@@ -5381,8 +5624,7 @@ function resetRekapPartFilter(){
 }
 
 // Export Excel — ikut filter Bulan/Teknisi/Sumber/pencarian yang sedang aktif
-async function exportRekapPart(){
-  await ensureXlsxLoaded();
+function exportRekapPart(){
   const fbulan  = document.getElementById('rp-bulan').value;
   const fnama   = document.getElementById('rp-nama').value;
   const fsumber = document.getElementById('rp-sumber').value;
@@ -5964,8 +6206,7 @@ function renderPMInterval(){
   ${pagHtml}`;
 }
 
-async function exportPM(){
-  await ensureXlsxLoaded();
+function exportPM(){
   const rows = getPMRows();
   if(!rows.length){ toast('Tidak ada data PM untuk diekspor.','warn'); return; }
   const fnama = document.getElementById('pm-nama').value;
@@ -6511,8 +6752,7 @@ function buildPerfCard(nama, data){
 }
 
 // ── EXPORT ─────────────────────────────────────────────────────
-async function exportExcel(periode){
-  await ensureXlsxLoaded();
+function exportExcel(periode){
   const today=new Date(); let rows=[...joblogDB],label='';
   if(periode==='hari'){const t=todayStr();rows=rows.filter(r=>r.date===t);label=t;}
   else if(periode==='minggu'){const d=new Date(today);d.setDate(d.getDate()-6);rows=rows.filter(r=>r.date>=d.toISOString().split('T')[0]);label=`minggu-${todayStr()}`;}
@@ -6521,10 +6761,8 @@ async function exportExcel(periode){
   _doExport(rows, label);
 }
 
-async function exportExcelRange(){
-  await ensureXlsxLoaded();
+function exportExcelRange(){
   const from = document.getElementById('exp-from').value;
-  if (from < getStartOfLastMonthStr()) await loadOlderJoblogs(from);
   const to   = document.getElementById('exp-to').value;
   if(!from || !to){ toast('Pilih tanggal mulai dan tanggal akhir terlebih dahulu','warn'); return; }
   if(from > to){ toast('Tanggal mulai tidak boleh lebih besar dari tanggal akhir','warn'); return; }
@@ -6785,6 +7023,326 @@ window.addEventListener('load', () => {
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState === 'visible') checkForNewVersion();
 });
+
+// ── ARCHIVE PER BULAN ──────────────────────────────────────────
+let archiveDB = [];
+let _arcCurrentMonth = '';
+let _arcCurrentPage = 1;
+const ARC_PAGE_SIZE = 50;
+
+function initArchivePanel(){
+  const sel = document.getElementById('arc-month');
+  if(!sel) return;
+  if(sel.options.length <= 1){
+    // Generate 24 bulan terakhir (format YYYY-MM -> Bulan Tahun)
+    const now = new Date();
+    const opts = ['<option value="">-- Pilih Bulan --</option>'];
+    for(let i = 1; i <= 24; i++){
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      const label = d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+      opts.push(`<option value="${ym}">${label}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+  }
+  // Sinkronkan dropdown filter archive dengan teknisi/jenis/lokasi terkini
+  buildArchiveFilterDropdowns();
+}
+
+function buildArchiveFilterDropdowns(){
+  const nEl = document.getElementById('arc-nama');
+  if(nEl){
+    const prev = nEl.value;
+    nEl.innerHTML = '<option value="">Semua Teknisi</option>' +
+      teknisisDB.map(t => `<option value="${t.nama}">${t.nama}</option>`).join('');
+    if(prev) nEl.value = prev;
+  }
+  const jEl = document.getElementById('arc-jenis');
+  if(jEl){
+    const prev = jEl.value;
+    const opts = jenisDB.length ? jenisDB : [{nama:'Perbaikan'},{nama:'Penggantian Part'},{nama:'Project'}];
+    jEl.innerHTML = '<option value="">Semua Jenis</option>' +
+      opts.map(j => `<option value="${j.nama}">${j.nama}</option>`).join('');
+    if(prev) jEl.value = prev;
+  }
+  const lEl = document.getElementById('arc-lokasi');
+  if(lEl){
+    const prev = lEl.value;
+    lEl.innerHTML = '<option value="">Semua Lokasi</option>' +
+      lokasiDB.map(l => `<option value="${l.nama}">${l.nama}</option>`).join('');
+    if(prev) lEl.value = prev;
+  }
+}
+
+async function loadArchiveMonth(){
+  const sel = document.getElementById('arc-month');
+  const ym = sel ? sel.value : '';
+  const empty = document.getElementById('arc-empty');
+  const filtersWrap = document.getElementById('arc-filters-wrap');
+  const summary = document.getElementById('arc-summary');
+  const exportBtn = document.getElementById('arc-export-btn');
+  const deleteBtn = document.getElementById('arc-delete-btn');
+  const badge = document.getElementById('arc-status-badge');
+
+  if(!ym){
+    archiveDB = [];
+    _arcCurrentMonth = '';
+    if(filtersWrap) filtersWrap.style.display = 'none';
+    if(summary) summary.style.display = 'none';
+    if(exportBtn) exportBtn.disabled = true;
+    if(deleteBtn) deleteBtn.disabled = true;
+    if(badge) badge.textContent = '';
+    document.getElementById('arc-tbody').innerHTML = '';
+    document.getElementById('arc-cards').innerHTML = '';
+    document.getElementById('arc-pagination').style.display = 'none';
+    empty.textContent = 'Pilih bulan & tahun di atas untuk melihat data arsip.';
+    empty.style.display = 'block';
+    if(_arcView) switchGroupItem('arc-'+_activeItem);
+    return;
+  }
+
+  _arcCurrentMonth = ym;
+  _arcCurrentPage = 1;
+  const loadBtn = document.getElementById('arc-load-btn');
+  if(loadBtn){ loadBtn.disabled = true; loadBtn.textContent = 'Memuat...'; }
+  if(badge) badge.textContent = '⏳ Memuat...';
+  setSyncDot('syncing');
+
+  try {
+    const { db, collection, query, where, getDocs } = window._fb;
+    const monthStart = ym + '-01';
+    const nextDate = new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 1);
+    const nextMonthStart = ymdLocal(nextDate);
+
+    const q = query(
+      collection(db, 'joblogs'),
+      where('date', '>=', monthStart),
+      where('date', '<', nextMonthStart)
+    );
+    const snap = await getDocs(q);
+    archiveDB = snap.docs.map(d => ({ _id: d.id, ...d.data() }))
+                         .sort((a,b) => (b.date||'').localeCompare(a.date||'') || (b.submittedAt||'').localeCompare(a.submittedAt||''));
+
+    setSyncDot('ok');
+    const monthLabel = new Date(ym + '-01').toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+    if(badge) badge.textContent = `${monthLabel}`;
+    if(filtersWrap) filtersWrap.style.display = archiveDB.length ? 'block' : 'none';
+    if(exportBtn) exportBtn.disabled = !archiveDB.length;
+    if(deleteBtn) deleteBtn.disabled = !archiveDB.length;
+    buildArchiveFilterDropdowns();
+    renderArchive();
+    if(_arcView) switchGroupItem('arc-'+_activeItem);
+  } catch(e){
+    console.error('Gagal memuat archive:', e);
+    setSyncDot('err');
+    toast('Gagal memuat data archive. Cek koneksi/rules.', 'warn');
+    if(badge) badge.textContent = 'Gagal memuat';
+  } finally {
+    if(loadBtn){ loadBtn.disabled = false; loadBtn.textContent = 'Muat Data'; }
+  }
+}
+
+function getFilteredArchive(){
+  const fsr = (document.getElementById('arc-sr')?.value||'').trim().toLowerCase();
+  const fms = (document.getElementById('arc-mesin')?.value||'').trim().toLowerCase();
+  const fjb = (document.getElementById('arc-search-job')?.value||'').trim().toLowerCase();
+  const fn  = document.getElementById('arc-nama')?.value||'';
+  const fj  = document.getElementById('arc-jenis')?.value||'';
+  const flk = document.getElementById('arc-lokasi')?.value||'';
+  const fst = document.getElementById('arc-status')?.value||'';
+  const fck = document.getElementById('arc-checked')?.value||'';
+
+  let rows = [...archiveDB];
+  if(fn)  rows = rows.filter(r => r.nama === fn);
+  if(fj)  rows = rows.filter(r => r.jenis === fj || r.jenis2 === fj);
+  if(flk) rows = rows.filter(r => r.lokasi === flk);
+  if(fsr) rows = rows.filter(r => (r.sr||'').toLowerCase().includes(fsr));
+  if(fms) rows = rows.filter(r => (r.mesin||'').toLowerCase().includes(fms));
+  if(fjb) rows = rows.filter(r => (r.job||'').toLowerCase().includes(fjb));
+  if(fst === '_selesai_group') rows = rows.filter(r => isSelesai(r));
+  else if(fst === '_progress_group') rows = rows.filter(r => !isSelesai(r));
+  else if(fst) rows = rows.filter(r => (r.status||(r.end?'selesai':'lanjut')) === fst);
+  if(fck === 'checked') rows = rows.filter(r => r.checked === true);
+  else if(fck === 'unchecked') rows = rows.filter(r => r.checked !== true);
+  return rows;
+}
+
+function renderArchive(){
+  const rows = getFilteredArchive();
+  const empty = document.getElementById('arc-empty');
+  const pagBar = document.getElementById('arc-pagination');
+  const summary = document.getElementById('arc-summary');
+  const isMob = window.innerWidth < 640;
+  const tableWrap = document.getElementById('arc-table-wrap');
+  const cardsEl = document.getElementById('arc-cards');
+
+  if(tableWrap) tableWrap.style.display = isMob ? 'none' : 'block';
+  if(cardsEl) cardsEl.style.display = isMob ? 'flex' : 'none';
+
+  if(archiveDB.length){
+    const totalSelesai = rows.filter(r => isSelesai(r)).length;
+    const totalDur = rows.reduce((s, r) => s + (typeof r.dur === 'number' ? r.dur : 0), 0);
+    summary.innerHTML = `Total arsip bulan ini: <strong>${archiveDB.length}</strong> data · Hasil filter: <strong>${rows.length}</strong> data · Selesai: <strong>${totalSelesai}</strong> · Total durasi: <strong>${fmtDur(totalDur)}</strong>`;
+    summary.style.display = 'block';
+  } else {
+    summary.style.display = 'none';
+  }
+
+  if(!rows.length){
+    document.getElementById('arc-tbody').innerHTML = '';
+    if(cardsEl) cardsEl.innerHTML = '';
+    empty.textContent = archiveDB.length
+      ? 'Tidak ada data arsip yang cocok dengan filter.'
+      : 'Tidak ada data joblog pada bulan yang dipilih.';
+    empty.style.display = 'block';
+    pagBar.style.display = 'none';
+    return;
+  }
+  empty.style.display = 'none';
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / ARC_PAGE_SIZE));
+  if(_arcCurrentPage > totalPages) _arcCurrentPage = totalPages;
+  if(_arcCurrentPage < 1) _arcCurrentPage = 1;
+  const startIdx = (_arcCurrentPage - 1) * ARC_PAGE_SIZE;
+  const pageRows = rows.slice(startIdx, startIdx + ARC_PAGE_SIZE);
+
+  if(rows.length > ARC_PAGE_SIZE){
+    pagBar.style.display = 'flex';
+    document.getElementById('arc-pagination-info').textContent =
+      `Menampilkan ${startIdx+1}–${Math.min(startIdx+ARC_PAGE_SIZE, rows.length)} dari ${rows.length} data (hal. ${_arcCurrentPage}/${totalPages})`;
+    document.getElementById('arc-page-prev').disabled = _arcCurrentPage <= 1;
+    document.getElementById('arc-page-next').disabled = _arcCurrentPage >= totalPages;
+  } else {
+    pagBar.style.display = 'none';
+  }
+
+  const fsr = (document.getElementById('arc-sr')?.value||'').trim().toLowerCase();
+  document.getElementById('arc-tbody').innerHTML = pageRows.map(r => {
+    const srHtml = highlightSR(r.sr||'', fsr);
+    return `<tr>
+      <td class="nama-cell">${r.nama||'—'}</td>
+      <td style="font-family:var(--mono);font-size:12px">${r.date||'—'}</td>
+      <td class="sr-code">${srHtml}</td>
+      <td style="font-family:var(--mono);font-size:12px">${r.mesin||'—'}</td>
+      <td style="font-family:var(--mono);font-size:12px">${r.lokasi||'—'}</td>
+      <td>${jenisBadges(r)}</td>
+      <td>${r.job||'—'}</td>
+      <td style="font-family:var(--mono);font-size:12px">${fmt24(r.start)}</td>
+      <td style="font-family:var(--mono);font-size:12px">${r.end?fmt24(r.end):'—'}</td>
+      <td style="font-family:var(--mono);font-size:12px">${fmtDur(r.dur)}</td>
+      <td>${statusBadgeHtml(r)}</td>
+      <td>${r.checked===true ? '<span class="badge badge-ok">✅ Ya</span>' : '<span class="badge badge-wip">⬜ Belum</span>'}</td>
+      <td><span class="submit-date">${fmtSubmitDateTime(r.submittedAt)}</span></td>
+    </tr>`;
+  }).join('');
+
+  if(cardsEl){
+    cardsEl.innerHTML = pageRows.map(r => {
+      const srHtml = highlightSR(r.sr||'', fsr);
+      const info = getStatusInfo(r);
+      const jam = r.start ? fmt24(r.start) + (r.end ? ' → '+fmt24(r.end) : '') : '—';
+      return `<div class="jl-card">
+        <div class="jl-card-top">
+          <div class="jl-card-top-left">
+            <div class="jl-card-sr">${srHtml}${r.checked===true?' ✅':''}</div>
+            <div class="jl-card-nama">👤 ${r.nama||'—'}</div>
+          </div>
+          <span class="badge ${info.badgeClass}" style="flex-shrink:0;font-size:10px">${info.icon} ${info.label}</span>
+        </div>
+        <div class="jl-card-job">${r.job||'—'}</div>
+        <div class="jl-card-divider"></div>
+        <div class="jl-card-meta">
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Tanggal Kerja</span><span class="jl-card-meta-val">📅 ${r.date||'—'}</span></div>
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Mesin</span><span class="jl-card-meta-val">⚙ ${r.mesin||'—'}</span></div>
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Lokasi</span><span class="jl-card-meta-val">📍 ${r.lokasi||'—'}</span></div>
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Jam Kerja</span><span class="jl-card-meta-val">🕐 ${jam}</span></div>
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Durasi</span><span class="jl-card-meta-val">⏱ ${fmtDur(r.dur)}</span></div>
+          <div class="jl-card-meta-item"><span class="jl-card-meta-label">Jenis</span><span class="jl-card-meta-val">${r.jenis||'—'}</span></div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+}
+
+function applyArchiveFilter(){
+  _arcCurrentPage = 1;
+  renderArchive();
+}
+
+function clearArchiveFilter(){
+  ['arc-sr','arc-mesin','arc-search-job','arc-nama','arc-jenis','arc-lokasi','arc-status','arc-checked'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.value = '';
+  });
+  _arcCurrentPage = 1;
+  renderArchive();
+}
+
+function arcChangePage(dir){
+  _arcCurrentPage += dir;
+  renderArchive();
+  document.getElementById('arc-pagination').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+
+function exportArchiveExcel(){
+  const rows = getFilteredArchive();
+  if(!rows.length){ toast('Tidak ada data archive untuk diunduh.', 'warn'); return; }
+  _doExport(rows, `Archive_${_arcCurrentMonth || todayStr().slice(0,7)}`);
+}
+
+function openDeleteArchiveModal(){
+  if(!_arcCurrentMonth || !archiveDB.length){ toast('Pilih bulan archive yang berisi data.', 'warn'); return; }
+  const monthLabel = new Date(_arcCurrentMonth + '-01').toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+  document.getElementById('del-arc-msg').innerHTML =
+    `Ini akan menghapus <strong>seluruh ${archiveDB.length} data joblog</strong> pada bulan <strong>${monthLabel}</strong> dari Firestore.<br>Pastikan Anda sudah mendownload file Excel archive sebelum menghapus. Tindakan ini <strong>tidak bisa dibatalkan</strong>.`;
+  document.getElementById('del-arc-pw').value = '';
+  document.getElementById('del-arc-err').style.display = 'none';
+  document.getElementById('modal-delete-archive').classList.add('show');
+  setTimeout(() => document.getElementById('del-arc-pw').focus(), 150);
+}
+
+async function confirmDeleteArchive(){
+  const pw = document.getElementById('del-arc-pw').value;
+  const err = document.getElementById('del-arc-err');
+  if(pw !== adminPw){
+    err.style.display = 'block';
+    err.textContent = 'Password admin salah.';
+    document.getElementById('del-arc-pw').value = '';
+    return;
+  }
+  err.style.display = 'none';
+  const btn = document.getElementById('del-arc-confirm-btn');
+  if(btn){ btn.disabled = true; btn.textContent = 'Menghapus...'; }
+  setSyncDot('syncing');
+
+  try {
+    const { db, doc, writeBatch } = window._fb;
+    // Firestore batch limit 500 operasi per commit
+    for(let i = 0; i < archiveDB.length; i += 450){
+      const batch = writeBatch(db);
+      const chunk = archiveDB.slice(i, i + 450);
+      chunk.forEach(r => batch.delete(doc(db, 'joblogs', r._id)));
+      await batch.commit();
+    }
+    const deletedCount = archiveDB.length;
+    archiveDB = [];
+    closeModal('modal-delete-archive');
+    toast(`${deletedCount} data archive berhasil dihapus.`);
+    renderArchive();
+    document.getElementById('arc-filters-wrap').style.display = 'none';
+    document.getElementById('arc-export-btn').disabled = true;
+    document.getElementById('arc-delete-btn').disabled = true;
+    setSyncDot('ok');
+  } catch(e){
+    console.error('Gagal hapus archive:', e);
+    err.style.display = 'block';
+    err.textContent = 'Gagal menghapus archive. Cek koneksi/rules.';
+    setSyncDot('err');
+  } finally {
+    if(btn){ btn.disabled = false; btn.textContent = 'Ya, Hapus Archive'; }
+  }
+}
+
 </script>
 </body>
 </html>
