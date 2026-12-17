@@ -708,6 +708,11 @@ tbody tr:hover td{background:#FAFAF8}
   .perf-section{border-right:none!important}
   .perf-section-full{grid-column:unset!important}
 }
+.an-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px;font-size:12px}
+.an-bar label{display:flex;flex-direction:column;gap:3px}
+.an-bar button.active{background:var(--accent);color:#fff}
+#an-out table{width:100%;border-collapse:collapse;font-size:12px}
+#an-out th,#an-out td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
 </style>
 </head>
 <body>
@@ -1400,6 +1405,9 @@ service cloud.firestore {
         <div class="group-dropdown-item" id="gitem-catat" onclick="switchGroupItem('catat')">
           <span class="group-dropdown-item-dot"></span>📝 Pencatatan Joblog
         </div>
+        <div class="group-dropdown-item" id="gitem-analisa" onclick="switchGroupItem('analisa')">
+          <span class="group-dropdown-item-dot"></span>📈 Analisa
+        </div>
       </div>
     </div>
     <!-- Kelompok 3: Admin -->
@@ -1445,6 +1453,25 @@ service cloud.firestore {
       <input type="date" id="catat-date" onchange="renderPencatatan()" aria-label="Tanggal pencatatan">
       <div id="catat-summary" style="font-size:13px;margin:10px 0"></div>
       <div id="catat-list"></div>
+    </div>
+  </div>
+
+  <!-- SUB: ANALISA -->
+  <div id="sub-analisa" style="display:none">
+    <div class="card">
+      <div class="card-title"><span>📈 Analisa Mesin & Teknisi</span></div>
+      <div class="an-bar">
+        <label>Dari <input type="month" id="an-from"></label>
+        <label>Sampai <input type="month" id="an-to"></label>
+        <label>Lokasi <select id="an-lokasi" onchange="renderAnalisa()"></select></label>
+        <label>Mesin <input type="text" id="an-mesin" oninput="renderAnalisa()" placeholder="Cari mesin"></label>
+        <label>Jarak berulang <select id="an-hari" onchange="renderAnalisa()"><option value="7">7 hari</option><option value="14">14 hari</option></select></label>
+        <button class="btn btn-primary btn-sm" id="an-load" onclick="loadAnalisa()">Muat Data</button>
+        <button class="btn btn-export btn-sm" onclick="exportAnalisa()">↓ Download Excel</button>
+      </div>
+      <div class="an-bar"><button class="btn btn-ghost btn-sm" data-an="gantung" onclick="pickAnalisa('gantung')">Pekerjaan Gantung</button><button class="btn btn-ghost btn-sm" data-an="ulang" onclick="pickAnalisa('ulang')">Kerusakan Berulang</button><button class="btn btn-ghost btn-sm" data-an="jam" onclick="pickAnalisa('jam')">Jam per Mesin</button><button class="btn btn-ghost btn-sm" data-an="tek" onclick="pickAnalisa('tek')">Teknisi</button><button class="btn btn-ghost btn-sm" data-an="kal" onclick="pickAnalisa('kal')">Kalender Isian</button></div>
+      <div id="an-note" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+      <div class="table-wrap" id="an-out"></div>
     </div>
   </div>
 
@@ -3051,11 +3078,11 @@ function switchTab(t,el,type){
 }
 // ── GROUP NAV ──────────────────────────────────────────────────
 // Semua sub-panel yang ada
-const ALL_PANELS = ['data','teknisi','jenis','lokasi','performa','pm','postpm','mesin','part','archive','settings','panduan','katasifat','catat'];
+const ALL_PANELS = ['data','teknisi','jenis','lokasi','performa','pm','postpm','mesin','part','archive','settings','panduan','katasifat','catat','analisa'];
 // Mapping: item → kelompok dropdown mana yang punya item itu
 const ITEM_GROUP = {
   data:'data', pm:'data', postpm:'data', mesin:'data', part:'data', archive:'archive',
-  performa:'performa', catat:'performa',
+  performa:'performa', catat:'performa', analisa:'performa',
   teknisi:'admin', jenis:'admin', lokasi:'admin', settings:'admin', panduan:'admin', katasifat:'admin'
 };
 // State aktif
@@ -3143,6 +3170,124 @@ function renderPencatatan(){
   }).join('') || '<div class="empty-state">Belum ada data teknisi.</div>';
 }
 
+// ── ANALISA MESIN & TEKNISI ──────────────────────────────
+let anDB = [], _anTab = 'gantung', _anSheet = [], _anRange = null;
+const anEsc = v => String(v??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const anJam = m => Math.round(m/6)/10;
+
+function initAnalisa(){
+  const to = document.getElementById('an-to'), from = document.getElementById('an-from');
+  if(!to.value){
+    const d = new Date();
+    to.value = todayStr().slice(0,7);
+    from.value = ymdLocal(new Date(d.getFullYear(), d.getMonth()-2, 1)).slice(0,7);
+  }
+  if(!_anRange) loadAnalisa(); else renderAnalisa();
+}
+
+async function loadAnalisa(){
+  const a = document.getElementById('an-from').value, b = document.getElementById('an-to').value;
+  if(!a || !b || a > b){ toast('Periode tidak valid.','warn'); return; }
+  const btn = document.getElementById('an-load');
+  btn.disabled = true; btn.textContent = 'Memuat...';
+  try {
+    const { db, collection, query, where, getDocs } = window._fb;
+    const end = ymdLocal(new Date(+b.slice(0,4), +b.slice(5,7), 0));
+    const snap = await getDocs(query(collection(db,'joblogs'), where('date','>=',a+'-01'), where('date','<=',end)));
+    anDB = snap.docs.map(d => ({ _id:d.id, ...d.data() }));
+    _anRange = { start:a+'-01', end, bulan:b };
+    const lok = document.getElementById('an-lokasi');
+    lok.innerHTML = '<option value="">Semua</option>' + [...new Set(anDB.map(r=>r.lokasi).filter(Boolean))].sort().map(x=>`<option>${anEsc(x)}</option>`).join('');
+    renderAnalisa();
+  } catch(e){
+    console.error('Gagal memuat analisa:', e);
+    toast('Gagal memuat data analisa.','warn');
+  } finally { btn.disabled = false; btn.textContent = 'Muat Data'; }
+}
+
+function pickAnalisa(t){ _anTab = t; renderAnalisa(); }
+
+function renderAnalisa(){
+  document.querySelectorAll('[data-an]').forEach(b => b.classList.toggle('active', b.dataset.an===_anTab));
+  if(!_anRange) return;
+  const lok = document.getElementById('an-lokasi').value;
+  const cari = document.getElementById('an-mesin').value.trim().toLowerCase();
+  const rows = anDB.filter(r => (!lok || r.lokasi===lok) && (!cari || (r.mesin||'').toLowerCase().includes(cari)));
+  const today = todayStr();
+  const group = (list, key) => list.reduce((m,r) => { const k = key(r); if(k) (m[k] = m[k]||[]).push(r); return m; }, {});
+  const sum = list => list.reduce((t,r) => t + (r.dur||0), 0);
+  const top = (list, key) => Object.entries(group(list, key)).sort((a,b)=>b[1].length-a[1].length).slice(0,3).map(([k,v])=>`${k} (${v.length})`).join(', ');
+  let head = [], data = [], warna = null, note = '';
+
+  if(_anTab==='gantung'){
+    head = ['Umur (hari)','Tgl mulai','Mesin','No. SR','Pekerjaan','Teknisi','Status'];
+    data = rows.filter(r => !isSelesai(r)).map(r => [selisihHari(r.date,today), r.date, r.mesin, r.sr, r.job, r.nama, statusLabel(r)]).sort((a,b)=>b[0]-a[0]);
+    warna = v => v[0]>7 ? 'var(--danger)' : v[0]>2 ? '#B45309' : 'var(--ok)';
+    note = 'Hanya pekerjaan yang dimulai dalam periode terpilih.';
+  } else if(_anTab==='ulang'){
+    const batas = +document.getElementById('an-hari').value;
+    head = ['Mesin','Jumlah berulang','Jarak rata-rata (hari)','Terakhir rusak','Riwayat'];
+    const rusak = rows.filter(r => isPerbaikan(r.jenis) || isPerbaikan(r.jenis2)).sort((a,b)=>a.date.localeCompare(b.date));
+    Object.values(group(rusak, r => normMesinKey(r.mesin))).forEach(list => {
+      // No. SR sama = satu pekerjaan yang sama
+      const seen = new Set();
+      const ev = list.filter(r => { const k = last4Digits(r.sr); if(!k) return true; if(seen.has(k)) return false; seen.add(k); return true; });
+      const jarak = ev.slice(1).map((r,i) => selisihHari(ev[i].date, r.date)).filter(d => d<=batas);
+      if(jarak.length) data.push([list[0].mesin, jarak.length, Math.round(jarak.reduce((a,b)=>a+b,0)/jarak.length*10)/10, ev[ev.length-1].date, ev.map(r=>`${r.date}: ${r.job||'-'}`).join(' | ')]);
+    });
+    data.sort((a,b)=>b[1]-a[1]);
+    note = `Perbaikan pada mesin yang sama dalam ${batas} hari dari perbaikan sebelumnya.`;
+  } else if(_anTab==='jam'){
+    head = ['Mesin','Total jam','Jumlah pekerjaan','Jam perbaikan','Jam PM','Teknisi terlibat'];
+    data = Object.values(group(rows, r => normMesinKey(r.mesin))).map(l => [l[0].mesin, anJam(sum(l)), l.length,
+      anJam(sum(l.filter(r=>isPerbaikan(r.jenis)))), anJam(sum(l.filter(r=>isPMJenis(r.jenis)))), [...new Set(l.map(r=>r.nama))].join(', ')])
+      .sort((a,b)=>b[1]-a[1]);
+    note = 'Jam kerja teknisi, bukan lama mesin berhenti.';
+  } else if(_anTab==='tek'){
+    const akhir = _anRange.end < today ? _anRange.end : today;
+    let cap = 0;
+    for(let d = new Date(_anRange.start+'T00:00:00'); ymdLocal(d) <= akhir; d.setDate(d.getDate()+1))
+      if(d.getDay()!==0) cap += getDailyCapMinutes(ymdLocal(d));
+    head = ['Teknisi','Jam tercatat','% jam kerja','Hari mengisi','Rata-rata telat input (hari)','Pekerjaan gantung','Mesin tersering','Jenis tersering'];
+    data = teknisisDB.map(t => {
+      const l = rows.filter(r => r.nama===t.nama);
+      const telat = l.filter(r=>r.submittedAt).map(r => Math.max(0, selisihHari(r.date, ymdLocal(new Date(r.submittedAt)))));
+      return [t.nama, anJam(sum(l)), cap ? Math.round(sum(l)/cap*100)+'%' : '-', new Set(l.map(r=>r.date)).size,
+        telat.length ? Math.round(telat.reduce((a,b)=>a+b,0)/telat.length*10)/10 : '-', l.filter(r=>!isSelesai(r)).length,
+        top(l, r=>r.mesin), top(l, r=>r.jenis)];
+    }).sort((a,b)=>b[1]-a[1]);
+    note = lok || cari ? 'Filter lokasi/mesin aktif, jadi % jam kerja hanya mencerminkan pekerjaan yang tersaring.' : '% jam kerja: Senin–Jumat 7 jam, Sabtu 5 jam, tanpa memperhitungkan libur dan cuti.';
+  } else {
+    const ym = _anRange.bulan, n = new Date(+ym.slice(0,4), +ym.slice(5,7), 0).getDate();
+    head = ['Teknisi', ...Array.from({length:n}, (_,i)=>i+1)];
+    data = teknisisDB.map(t => [t.nama, ...head.slice(1).map(d => {
+      const tgl = `${ym}-${String(d).padStart(2,'0')}`;
+      return tgl > today ? '' : anDB.filter(r => r.nama===t.nama && r.date===tgl).length;
+    })]);
+    note = `Jumlah isian per hari, bulan ${ym}. Merah = belum ada isian. Tidak terpengaruh filter mesin/lokasi.`;
+  }
+
+  _anSheet = [head, ...data];
+  document.getElementById('an-note').textContent = note;
+  const maks = _anTab==='jam' && data.length ? data[0][1] || 1 : 0;
+  const grafik = maks ? data.slice(0,10).map(v => `<div style="display:flex;gap:8px;align-items:center;font-size:12px;margin:3px 0"><span style="width:130px">${anEsc(v[0])}</span><span style="flex:1"><span style="display:block;height:10px;width:${v[1]/maks*100}%;background:var(--accent)"></span></span><span>${v[1]}</span></div>`).join('') : '';
+  const sel = (v,i,row) => {
+    if(_anTab==='kal' && i && v!=='') return `<td style="color:${v?'var(--ok)':'var(--danger)'};font-weight:700">${v}</td>`;
+    if(_anTab==='ulang' && i===4) return `<td><details><summary>Detail</summary>${anEsc(v).split(' | ').join('<br>')}</details></td>`;
+    return `<td${warna && !i ? ` style="color:${warna(row)};font-weight:700"` : ''}>${anEsc(v)}</td>`;
+  };
+  document.getElementById('an-out').innerHTML = data.length
+    ? grafik + `<table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${r.map(sel).join('')}</tr>`).join('')}</tbody></table>`
+    : '<div class="empty-state">Tidak ada data untuk pilihan ini.</div>';
+}
+
+function exportAnalisa(){
+  if(_anSheet.length < 2){ toast('Tidak ada data untuk diekspor.','warn'); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(_anSheet), 'Analisa');
+  XLSX.writeFile(wb, `Analisa_${_anTab}_${todayStr()}.xlsx`);
+}
+
 function switchGroupItem(s){
   closeAllDropdowns();
   _arcView = s.startsWith('arc-');
@@ -3198,6 +3343,7 @@ function switchGroupItem(s){
   // Trigger render sesuai panel
   if(s==='data')     { renderAdmin(); updateMetrics(); }
   if(s==='catat')    renderPencatatan();
+  if(s==='analisa')  initAnalisa();
   if(s==='teknisi')  renderUserList();
   if(s==='jenis')    renderJenisList();
   if(s==='performa') renderPerforma();
