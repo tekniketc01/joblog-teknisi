@@ -711,6 +711,8 @@ tbody tr:hover td{background:#FAFAF8}
 .an-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px;font-size:12px}
 .an-bar label{display:flex;flex-direction:column;gap:3px}
 .an-bar button.active{background:var(--accent);color:#fff}
+#an-out{overflow-x:auto;-webkit-overflow-scrolling:touch}
+#an-out th{white-space:nowrap}
 #an-out table{width:100%;border-collapse:collapse;font-size:12px}
 #an-out th,#an-out td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
 </style>
@@ -1471,7 +1473,7 @@ service cloud.firestore {
       </div>
       <div class="an-bar"><button class="btn btn-ghost btn-sm" data-an="gantung" onclick="pickAnalisa('gantung')">Pekerjaan Gantung</button><button class="btn btn-ghost btn-sm" data-an="ulang" onclick="pickAnalisa('ulang')">Kerusakan Berulang</button><button class="btn btn-ghost btn-sm" data-an="jam" onclick="pickAnalisa('jam')">Jam per Mesin</button><button class="btn btn-ghost btn-sm" data-an="tek" onclick="pickAnalisa('tek')">Teknisi</button><button class="btn btn-ghost btn-sm" data-an="kal" onclick="pickAnalisa('kal')">Kalender Isian</button></div>
       <div id="an-note" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
-      <div class="table-wrap" id="an-out"></div>
+      <div id="an-out"></div>
     </div>
   </div>
 
