@@ -2100,6 +2100,22 @@ service cloud.firestore {
     </div>
   </div>
 
+  <!-- MODAL: EDIT PART -->
+  <div class="overlay" id="modal-edit-part">
+    <div class="modal">
+      <div class="modal-title">✏ Edit Part</div>
+      <label for="ep-nama">Nama part</label>
+      <input type="text" id="ep-nama" autocomplete="off" style="width:100%;margin-bottom:10px">
+      <label for="ep-jumlah">Jumlah</label>
+      <input type="number" id="ep-jumlah" min="0" step="any" inputmode="decimal" style="width:100%">
+      <div id="ep-err" role="alert" style="color:var(--danger);font-size:12px;margin:8px 0;min-height:16px"></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" style="flex:1" id="ep-save" onclick="saveEditPart()">Simpan</button>
+        <button class="btn btn-ghost" onclick="closeModal('modal-edit-part')">Batal</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: HAPUS ARCHIVE DENGAN VERIFIKASI PASSWORD -->
   <div class="overlay" id="modal-delete-archive">
     <div class="modal">
@@ -5577,7 +5593,7 @@ function renderRekapPart(){
       <td>${sumberBadge(p.sumber)}</td>
       <td>${p.teknisi}</td>
       <td style="font-family:var(--mono);font-size:12px;white-space:nowrap">${p.date||'—'}</td>
-      <td><button class="btn btn-ghost btn-xs" onclick="openPartDetail('${p._joblogId}')">Lihat</button></td>
+      <td><button class="btn btn-ghost btn-xs" onclick="openPartDetail('${p._joblogId}')">Lihat</button> <button class="btn btn-ghost btn-xs" onclick="openEditPart('${p._joblogId}',${p._partIdx})">✏ Edit</button></td>
     </tr>
   `).join('');
 
@@ -5606,6 +5622,7 @@ function renderRekapPart(){
           </div>
         </div>
         <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:10px" onclick="openPartDetail('${p._joblogId}')">Lihat Detail Pekerjaan</button>
+        <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="openEditPart('${p._joblogId}',${p._partIdx})">✏ Edit</button>
       </div>
     `).join('');
   }
@@ -5651,6 +5668,56 @@ function exportRekapPart(){
   XLSX.utils.book_append_sheet(wb,ws,'Rekap Part');
   XLSX.writeFile(wb,`RekapPart_${label}_${todayStr()}.xlsx`);
   toast('Export berhasil!');
+}
+
+// ── EDIT NAMA & JUMLAH PART ──
+let _editPart = null;
+function openEditPart(joblogId, idx){
+  const part = joblogDB.find(r => r._id === joblogId)?.parts?.[idx];
+  if(!part){ toast('Data part tidak ditemukan.','warn'); return; }
+  _editPart = { joblogId, idx, nama: part.nama, jumlah: part.jumlah };
+  document.getElementById('ep-nama').value = part.nama || '';
+  document.getElementById('ep-jumlah').value = part.jumlah ?? '';
+  document.getElementById('ep-err').textContent = '';
+  document.getElementById('modal-edit-part').classList.add('show');
+}
+
+async function saveEditPart(){
+  const nama = document.getElementById('ep-nama').value.trim();
+  const jumlah = Number(document.getElementById('ep-jumlah').value);
+  const err = document.getElementById('ep-err');
+  if(!nama){ err.textContent = 'Nama part wajib diisi.'; return; }
+  if(!(jumlah > 0)){ err.textContent = 'Jumlah harus lebih dari 0.'; return; }
+  const btn = document.getElementById('ep-save');
+  btn.disabled = true;
+  const { joblogId, idx } = _editPart;
+  try {
+    const { db, doc, getDoc, updateDoc } = window._fb;
+    const ref = doc(db,'joblogs',joblogId);
+    // Ambil data terbaru supaya tidak menimpa perubahan orang lain
+    const snap = await getDoc(ref);
+    const parts = snap.exists() ? [...(snap.data().parts || [])] : [];
+    const lama = parts[idx];
+    if(!lama || lama.nama !== _editPart.nama || lama.jumlah !== _editPart.jumlah){
+      err.textContent = 'Data sudah berubah. Muat ulang data lalu coba lagi.';
+      return;
+    }
+    parts[idx] = { ...lama, nama, jumlah };
+    const patch = { parts, ...auditPatch() };
+    await updateDoc(ref, patch);
+    [liveDB, archiveDB].forEach(list => {
+      const row = list.find(r => r._id === joblogId);
+      if(row) Object.assign(row, patch);
+    });
+    closeModal('modal-edit-part');
+    renderRekapPart();
+    toast('Part berhasil diperbarui.');
+  } catch(e){
+    console.error('Gagal edit part:', e);
+    err.textContent = 'Gagal menyimpan. Cek koneksi/rules.';
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // Tampilkan detail pekerjaan tempat part ini diambil (mesin, SR, deskripsi, dst)
